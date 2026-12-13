@@ -31,6 +31,19 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Deploy the frontend and FastAPI backend as separate Vercel projects from this
+repository:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Create a Vercel project with the root directory set to `frontend`. Vercel
+   detects and builds the Next.js app automatically.
+2. Create another project from the same repository with the root directory set
+   to `backend`. Vercel detects `main.py` as the FastAPI app and installs
+   dependencies from `backend/requirements.txt`.
+3. In the frontend project's environment variables, set
+   `NEXT_PUBLIC_API_URL` to the backend deployment's origin, for example
+   `https://your-backend.vercel.app` (no trailing slash), then redeploy the
+   frontend.
+
+The two `services` entries and service-target rewrite in a root `vercel.json`
+aren't a supported way to deploy both projects. Configure each project's root
+directory in Vercel instead.
