@@ -12,6 +12,10 @@ ENV/
 env.bak/
 venv.bak/
 
+# Environment files
+/.env*
+!/.env.example
+
 # Node / Frontend
 frontend/node_modules/
 frontend/.next/

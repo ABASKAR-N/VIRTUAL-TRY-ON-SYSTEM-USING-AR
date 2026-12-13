@@ -14,7 +14,10 @@ import {
 } from "lucide-react";
 import { useMediaPipe } from "@/hooks/useMediaPipe";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL?.trim() ||
+  (process.env.NODE_ENV === "development" ? "http://localhost:8000" : "")
+).replace(/\/+$/, "");
 
 type Tab = "eyewear" | "tops" | "bottoms";
 
@@ -52,18 +55,22 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>("eyewear");
   const [selectedId, setSelectedId] = useState<string>(CATALOG.eyewear[0]?.id ?? "");
   const [backendReady, setBackendReady] = useState(false);
-  const [backendStatus, setBackendStatus] = useState("Checking backend...");
+  const [backendStatus, setBackendStatus] = useState(
+    API_URL ? "Checking backend..." : "API URL not configured"
+  );
   const { isLoaded, loadingStatus } = useMediaPipe();
 
   const products = CATALOG[activeTab];
   const selected = products.find((item) => item.id === selectedId) ?? products[0];
 
   useEffect(() => {
-    setSelectedId(products[0]?.id ?? "");
-  }, [activeTab, products]);
-
-  useEffect(() => {
     let isMounted = true;
+
+    if (!API_URL) {
+      return () => {
+        isMounted = false;
+      };
+    }
 
     const checkBackend = async () => {
       try {
@@ -79,7 +86,7 @@ export default function Home() {
           setBackendReady(false);
           setBackendStatus("Backend unavailable");
         }
-      } catch (error) {
+      } catch {
         if (!isMounted) return;
         setBackendReady(false);
         setBackendStatus("Backend offline");
@@ -170,7 +177,10 @@ export default function Home() {
           return (
             <button
               key={tab}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => {
+                setActiveTab(tab);
+                setSelectedId(CATALOG[tab][0]?.id ?? "");
+              }}
               className={`flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-bold transition-all active:scale-95 ${
                 activeTab === tab
                   ? "scale-[1.03] border-transparent bg-white text-black shadow-lg"
@@ -187,7 +197,9 @@ export default function Home() {
       {!backendReady && (
         <div className="absolute inset-x-0 top-[160px] z-30 flex justify-center">
           <div className="rounded-full border border-amber-400/40 bg-black/50 px-4 py-2 text-[11px] text-amber-300">
-            Backend not reachable at {API_URL}. Start the FastAPI server first.
+            {API_URL
+              ? `Backend not reachable at ${API_URL}. Check the FastAPI server.`
+              : "Set NEXT_PUBLIC_API_URL in Vercel to your deployed FastAPI API."}
           </div>
         </div>
       )}
