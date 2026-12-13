@@ -1,8 +1,6 @@
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 from typing import Optional
-import random
 
 app = FastAPI(title="Aura Virtual Try-On API", version="2.0.0")
 

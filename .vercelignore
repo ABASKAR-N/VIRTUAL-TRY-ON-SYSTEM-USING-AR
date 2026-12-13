@@ -1,0 +1,14 @@
+.git/
+.venv/
+backend/venv/
+**/__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+.vercel/
+frontend/.vercel/
+.vscode/
+.DS_Store
+Thumbs.db

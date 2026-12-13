@@ -1,929 +1,1332 @@
-"use client";
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+'use client';
+import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import Webcam from 'react-webcam';
-import { Camera, Zap, Check, Shirt, Glasses, PersonStanding, ShoppingBag, Star } from 'lucide-react';
+import {
+  Camera,
+  Timer,
+  Sparkles,
+  Glasses,
+  Shirt,
+  PersonStanding,
+  Layers,
+  ShoppingBag,
+  Star,
+  SlidersHorizontal,
+  SplitSquareHorizontal,
+  ScanFace,
+  Upload,
+  Video,
+  Search,
+  X,
+  Check,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import { useMediaPipe } from '@/hooks/useMediaPipe';
+import {
+  EYEWEAR,
+  TOPS,
+  BOTTOMS,
+  OUTFITS,
+  CatalogItem,
+  Category,
+  ColorVariant,
+} from '@/lib/catalog';
+import {
+  Point2D,
+  FitAdjustments,
+  drawGlasses,
+  drawTopWear,
+  drawBottomWear,
+  drawOutfit,
+  drawPoseSkeleton,
+  drawFaceMeshHud,
+} from '@/lib/arRenderer';
 import MirrorFrame from '@/components/MirrorFrame';
+import LoadingScreen from '@/components/LoadingScreen';
+import CapturePreview, { Snapshot } from '@/components/CapturePreview';
+import ItemCard from '@/components/ItemCard';
+import RecommendPanel from '@/components/RecommendPanel';
+import CartDrawer, { CartEntry } from '@/components/CartDrawer';
 
-// ── Catalog Data ──────────────────────────────────────────────────
-const EYEWEAR: CatalogItem[] = [
-  { id: 'e1', name: 'Classic Aviator', price: 129, shape: 'aviator', frameColor: '#c8a96b', lensColor: 'rgba(180,160,80,0.38)', accent: '#f5c842', tag: 'Pilot' },
-  { id: 'e2', name: 'Wayfarer', price: 99, shape: 'square', frameColor: '#1a1a1a', lensColor: 'rgba(20,20,20,0.55)', accent: '#9ca3af', tag: 'Classic' },
-  { id: 'e3', name: 'Round John', price: 119, shape: 'round', frameColor: '#7c2d12', lensColor: 'rgba(160,80,30,0.38)', accent: '#f97316', tag: 'Vintage' },
-  { id: 'e4', name: 'Cat-Eye', price: 145, shape: 'cateye', frameColor: '#4a044e', lensColor: 'rgba(180,0,230,0.3)', accent: '#e879f9', tag: 'Glam' },
-  { id: 'e5', name: 'Sports Shield', price: 89, shape: 'shield', frameColor: '#042f2e', lensColor: 'rgba(0,200,180,0.4)', accent: '#2dd4bf', tag: 'Sport' },
-  { id: 'e6', name: 'Cyber Hex', price: 159, shape: 'hex', frameColor: '#0f0f1a', lensColor: 'rgba(0,255,255,0.25)', accent: '#00ffff', tag: 'Cyber' },
-  { id: 'e7', name: 'Slim Rimless', price: 79, shape: 'rimless', frameColor: '#aaa', lensColor: 'rgba(200,200,255,0.2)', accent: '#c7d2fe', tag: 'Minimal' },
-  { id: 'e8', name: 'Oversized', price: 135, shape: 'oversized', frameColor: '#1c1917', lensColor: 'rgba(40,20,0,0.5)', accent: '#d97706', tag: 'Fashion' },
-];
-const TOPS: CatalogItem[] = [
-  { id: 't1', name: 'Urban Hoodie', price: 85, color: '#1e293b', accent: '#38bdf8', tag: 'Casual' },
-  { id: 't2', name: 'Blazer Elite', price: 195, color: '#1c1917', accent: '#f59e0b', tag: 'Formal' },
-  { id: 't3', name: 'Graphic Tee', price: 45, color: '#1a1a2e', accent: '#a855f7', tag: 'Street' },
-  { id: 't4', name: 'Leather Jacket', price: 285, color: '#0c0a09', accent: '#ef4444', tag: 'Edge' },
-  { id: 't5', name: 'Sports Jersey', price: 65, color: '#052e16', accent: '#22c55e', tag: 'Sport' },
-  { id: 't6', name: 'Denim Shirt', price: 75, color: '#0c1d3b', accent: '#60a5fa', tag: 'Denim' },
-];
-const BOTTOMS: CatalogItem[] = [
-  { id: 'b1', name: 'Slim Jeans', price: 95, color: '#1e3a5f', accent: '#60a5fa', tag: 'Casual', style: 'pants' },
-  { id: 'b2', name: 'Cargo Pants', price: 85, color: '#1a2e1a', accent: '#4ade80', tag: 'Street', style: 'pants' },
-  { id: 'b3', name: 'Chinos', price: 79, color: '#3d2b1f', accent: '#d97706', tag: 'Smart', style: 'pants' },
-  { id: 'b4', name: 'Mini Skirt', price: 55, color: '#3b0764', accent: '#c084fc', tag: 'Glam', style: 'skirt' },
-  { id: 'b5', name: 'Shorts', price: 49, color: '#0c2340', accent: '#38bdf8', tag: 'Sport', style: 'shorts' },
-  { id: 'b6', name: 'Maxi Skirt', price: 69, color: '#1c0a28', accent: '#e879f9', tag: 'Boho', style: 'skirt' },
+const CATEGORIES: { id: Category; label: string; icon: React.ReactNode }[] = [
+  { id: 'eyewear', label: 'Eyewear', icon: <Glasses size={14} /> },
+  { id: 'tops', label: 'Tops', icon: <Shirt size={14} /> },
+  { id: 'bottoms', label: 'Bottoms', icon: <PersonStanding size={14} /> },
+  { id: 'outfits', label: 'Outfits', icon: <Layers size={14} /> },
 ];
 
-export type CatalogItem = {
-  id: string;
-  name: string;
-  price: number;
-  accent: string;
-  tag: string;
-  shape?: string;
-  frameColor?: string;
-  lensColor?: string;
-  color?: string;
-  style?: string;
-};
-
-type Tab = 'eyewear' | 'tops' | 'bottoms';
-type P = { x: number; y: number };
-
-// ── AR: Glasses ───────────────────────────────────────────────────
-function drawGlasses(ctx: CanvasRenderingContext2D, lm: P[], shape: string, frameColor: string, lensColor: string, accent: string, video?: HTMLVideoElement) {
-  const loOuter = lm[33], loInner = lm[133], roInner = lm[362], roOuter = lm[263], noseBridge = lm[168];
-  const lEar = lm[234], rEar = lm[454]; // ear tragion landmarks for temple arms
-  const lBrow = lm[70], rBrow = lm[300]; // brow landmarks for vertical positioning
-  if (!loOuter || !loInner || !roInner || !roOuter || !noseBridge) return;
-
-  const lCx = (loOuter.x + loInner.x) / 2, lCy = (loOuter.y + loInner.y) / 2;
-  const rCx = (roInner.x + roOuter.x) / 2, rCy = (roInner.y + roOuter.y) / 2;
-  const faceW = Math.hypot(roOuter.x - loOuter.x, roOuter.y - loOuter.y);
-  const lensW = Math.hypot(loOuter.x - loInner.x, loOuter.y - loInner.y) * 1.75;
-  const lensH = lensW * (shape === 'shield' || shape === 'oversized' ? 0.56 : shape === 'round' ? 0.72 : 0.65);
-  const angle = Math.atan2(rCy - lCy, rCx - lCx);
-  const frameThick = Math.max(4, faceW * 0.028);
-
-  ctx.save();
-
-  // 1. CAST SHADOW ON FACE (multi-layer AO)
-  for (let s = 0; s < 2; s++) {
-    ctx.save();
-    ctx.filter = s === 0 ? 'blur(22px)' : 'blur(8px)';
-    ctx.globalAlpha = s === 0 ? 0.3 : 0.15;
-    ctx.fillStyle = '#000';
-    [{ cx: lCx, cy: lCy }, { cx: rCx, cy: rCy }].forEach(({ cx, cy }) => {
-      ctx.save();
-      ctx.translate(cx, cy + (s === 0 ? 14 : 6));
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, lensW / (s === 0 ? 1.6 : 1.9), lensH / (s === 0 ? 1.6 : 2.2), 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
-    ctx.restore();
-  }
-
-  // Helper: define lens path
-  const defineLensPath = (w: number, h: number) => {
-    ctx.beginPath();
-    switch (shape) {
-      case 'round': ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); break;
-      case 'cateye':
-        ctx.moveTo(-w / 2, h / 4);
-        ctx.bezierCurveTo(-w / 2, -h / 1.8, -w * 0.1, -h / 2, w / 2, -h / 1.1);
-        ctx.quadraticCurveTo(w / 2.2, h / 3, 0, h / 2.5);
-        ctx.quadraticCurveTo(-w / 4, h / 2, -w / 2, h / 4);
-        break;
-      case 'aviator':
-        ctx.moveTo(-w * 0.44, -h * 0.42);
-        ctx.quadraticCurveTo(-w * 0.1, -h / 2, w * 0.44, -h * 0.42);
-        ctx.quadraticCurveTo(w / 2, -h * 0.1, w * 0.38, h * 0.35);
-        ctx.quadraticCurveTo(w * 0.15, h / 2, -w * 0.1, h * 0.42);
-        ctx.quadraticCurveTo(-w * 0.35, h * 0.38, -w * 0.44, -h * 0.42);
-        break;
-      case 'shield': ctx.roundRect(-w / 2, -h / 2, w, h, [4, 4, h / 2.5, h / 2.5]); break;
-      case 'hex':
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3 - Math.PI / 6;
-          const px = Math.cos(a) * w / 2, py = Math.sin(a) * h / 2;
-          i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-        }
-        break;
-      case 'rimless': ctx.ellipse(0, 0, w / 2, h / 2.2, 0, 0, Math.PI * 2); break;
-      case 'oversized': ctx.roundRect(-w / 2, -h / 2, w, h, w * 0.12); break;
-      default: ctx.roundRect(-w / 2, -h / 2, w, h, w * 0.08);
-    }
-    ctx.closePath();
-  };
-
-  const drawLens = (cx: number, cy: number) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-
-    // A. Refraction (magnified video behind lens)
-    if (video) {
-      ctx.save();
-      defineLensPath(lensW, lensH);
-      ctx.clip();
-      const zoom = 1.06;
-      const vw = video.videoWidth, vh = video.videoHeight;
-      const cw = ctx.canvas.width, ch = ctx.canvas.height;
-      const normCx = cx / cw, normCy = cy / ch;
-      const sw = (lensW / cw) * vw / zoom, sh = (lensH / ch) * vh / zoom;
-      const sx = (1 - normCx) * vw - sw / 2, sy = normCy * vh - sh / 2;
-      ctx.save(); ctx.scale(-1, 1);
-      ctx.drawImage(video, sx, sy, sw, sh, -lensW / 2, -lensH / 2, lensW, lensH);
-      ctx.restore();
-      // Barrel distortion illusion
-      ctx.globalAlpha = 0.08;
-      const dg = ctx.createRadialGradient(0, 0, 0, 0, 0, lensW / 2);
-      dg.addColorStop(0, 'transparent'); dg.addColorStop(0.7, 'transparent'); dg.addColorStop(1, lensColor);
-      ctx.fillStyle = dg; ctx.fill();
-      ctx.restore();
-    }
-
-    // B. Polarized lens gradient
-    defineLensPath(lensW, lensH);
-    const lg = ctx.createLinearGradient(0, -lensH / 2, 0, lensH / 2);
-    lg.addColorStop(0, lensColor);
-    lg.addColorStop(0.35, accent + '44');
-    lg.addColorStop(0.65, lensColor);
-    lg.addColorStop(1, accent + '66');
-    ctx.globalAlpha = 0.7;
-    ctx.fillStyle = lg;
-    ctx.fill();
-
-    // C. Chromatic aberration (subtle)
-    ctx.save(); ctx.globalAlpha = 0.12; ctx.lineWidth = 1.8;
-    ctx.strokeStyle = '#ff3b30'; defineLensPath(lensW + 2, lensH + 1); ctx.stroke();
-    ctx.translate(1.2, 0.5);
-    ctx.strokeStyle = '#007aff'; defineLensPath(lensW + 2, lensH + 1); ctx.stroke();
-    ctx.restore();
-
-    // D. Environment reflection sweep
-    ctx.save();
-    defineLensPath(lensW, lensH); ctx.clip();
-    const rg = ctx.createLinearGradient(-lensW * 0.6, -lensH * 0.6, lensW * 0.6, lensH * 0.6);
-    rg.addColorStop(0, 'rgba(255,255,255,0.5)');
-    rg.addColorStop(0.12, 'rgba(255,255,255,0.08)');
-    rg.addColorStop(0.45, 'transparent');
-    rg.addColorStop(0.85, 'rgba(255,255,255,0.12)');
-    rg.addColorStop(1, 'rgba(255,255,255,0.25)');
-    ctx.fillStyle = rg; ctx.fill();
-
-    // Window reflection (softbox)
-    ctx.globalAlpha = 0.55;
-    ctx.beginPath();
-    ctx.roundRect(-lensW * 0.28, -lensH * 0.38, lensW * 0.14, lensH * 0.28, 3);
-    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fill();
-    // Secondary small highlight
-    ctx.globalAlpha = 0.3;
-    ctx.beginPath();
-    ctx.ellipse(lensW * 0.18, -lensH * 0.15, lensW * 0.04, lensH * 0.06, 0.3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fill();
-    ctx.restore();
-
-    // E. Frame with 3D depth
-    if (shape !== 'rimless') {
-      // Outer frame (dark edge = depth)
-      ctx.lineWidth = frameThick + 2;
-      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      defineLensPath(lensW, lensH); ctx.stroke();
-      // Main frame color
-      ctx.lineWidth = frameThick;
-      ctx.strokeStyle = frameColor;
-      defineLensPath(lensW, lensH); ctx.stroke();
-      // Top bevel highlight
-      ctx.save(); defineLensPath(lensW, lensH); ctx.clip();
-      ctx.lineWidth = frameThick * 2.5;
-      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-      ctx.beginPath(); ctx.moveTo(-lensW, -lensH * 0.48); ctx.lineTo(lensW, -lensH * 0.48);
-      ctx.stroke();
-      // Bottom inner shadow
-      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-      ctx.beginPath(); ctx.moveTo(-lensW, lensH * 0.42); ctx.lineTo(lensW, lensH * 0.42);
-      ctx.stroke();
-      ctx.restore();
-      // Inner rim edge
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      defineLensPath(lensW - frameThick, lensH - frameThick); ctx.stroke();
-    } else {
-      ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      defineLensPath(lensW, lensH); ctx.stroke();
-      // Thin bottom wire for rimless
-      ctx.lineWidth = 0.8; ctx.strokeStyle = frameColor;
-      ctx.beginPath(); ctx.moveTo(-lensW / 2.5, lensH / 3); ctx.lineTo(lensW / 2.5, lensH / 3); ctx.stroke();
-    }
-
-    ctx.restore();
-  };
-
-  drawLens(lCx, lCy);
-  drawLens(rCx, rCy);
-
-  // 7. NOSE PADS (metallic)
-  const padW = Math.max(3, faceW * 0.018), padH = padW * 1.8;
-  const drawNosePad = (x: number, y: number, side: number) => {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle + side * 0.35);
-    // Pad arm
-    ctx.beginPath(); ctx.moveTo(0, -padH * 1.5); ctx.lineTo(0, 0);
-    ctx.strokeStyle = 'rgba(180,180,180,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
-    // Pad body
-    ctx.beginPath(); ctx.ellipse(0, 0, padW, padH, 0, 0, Math.PI * 2);
-    const pg = ctx.createRadialGradient(-padW * 0.3, -padH * 0.3, 0, 0, 0, padH);
-    pg.addColorStop(0, 'rgba(255,255,255,0.8)'); pg.addColorStop(0.5, 'rgba(200,200,200,0.5)'); pg.addColorStop(1, 'rgba(100,100,100,0.3)');
-    ctx.fillStyle = pg; ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.2)'; ctx.lineWidth = 0.8; ctx.stroke();
-    ctx.restore();
-  };
-  drawNosePad(noseBridge.x - faceW * 0.04, noseBridge.y + faceW * 0.04, -1);
-  drawNosePad(noseBridge.x + faceW * 0.04, noseBridge.y + faceW * 0.04, 1);
-
-  // 8. BRIDGE (3D metallic)
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(loInner.x, loInner.y);
-  const bMidY = (lBrow && rBrow) ? Math.min(noseBridge.y - 6, (lBrow.y + rBrow.y) / 2 + 8) : noseBridge.y - 8;
-  ctx.quadraticCurveTo(noseBridge.x, bMidY, roInner.x, roInner.y);
-  ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = frameThick + 1.5; ctx.stroke();
-  ctx.strokeStyle = frameColor; ctx.lineWidth = frameThick - 0.5; ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.2; ctx.stroke();
-  ctx.restore();
-
-  // 9. TEMPLE ARMS (follow ears, 3D)
-  ctx.save();
-  const drawTemple = (from: P, ear: P | undefined, dir: number) => {
-    const ex = ear ? ear.x : from.x + dir * faceW * 0.55;
-    const ey = ear ? ear.y : from.y + faceW * 0.15;
-    // Shadow
-    ctx.save(); ctx.globalAlpha = 0.3; ctx.filter = 'blur(3px)';
-    ctx.beginPath(); ctx.moveTo(from.x, from.y + 2);
-    ctx.bezierCurveTo(from.x + dir * 20, from.y - 8, ex - dir * 15, ey - 10, ex, ey + 8);
-    ctx.strokeStyle = '#000'; ctx.lineWidth = frameThick + 1; ctx.stroke();
-    ctx.restore();
-    // Main arm
-    ctx.beginPath(); ctx.moveTo(from.x, from.y);
-    ctx.bezierCurveTo(from.x + dir * 20, from.y - 10, ex - dir * 15, ey - 12, ex, ey + 5);
-    ctx.strokeStyle = frameColor; ctx.lineWidth = frameThick; ctx.lineCap = 'round'; ctx.stroke();
-    // Highlight
-    ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(from.x + dir * 5, from.y - 2);
-    ctx.bezierCurveTo(from.x + dir * 25, from.y - 12, ex - dir * 20, ey - 14, ex - dir * 5, ey + 2);
-    ctx.stroke();
-    // Tip curl
-    ctx.beginPath(); ctx.moveTo(ex, ey + 5);
-    ctx.quadraticCurveTo(ex + dir * 3, ey + 18, ex - dir * 4, ey + 25);
-    ctx.strokeStyle = frameColor; ctx.lineWidth = frameThick * 0.7; ctx.stroke();
-  };
-  drawTemple(loOuter, lEar, -1);
-  drawTemple(roOuter, rEar, 1);
-  ctx.restore();
-
-  ctx.restore();
-}
-
-// ── AR: Top Wear ──────────────────────────────────────────────────
-function drawTopWear(ctx: CanvasRenderingContext2D, ls: P, rs: P, lh: P, rh: P, color: string, accent: string, name: string, price: number) {
-  const topY = (ls.y + rs.y) / 2, cx = (ls.x + rs.x) / 2, sw = Math.hypot(rs.x - ls.x, rs.y - ls.y), arm = sw * 0.55;
-  const hipY = (lh.y + rh.y) / 2, bodyH = hipY - topY, nw = sw * 0.18, nd = bodyH * 0.18;
-
-  ctx.save();
-  ctx.shadowBlur = 35;
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-
-  // Fabric Gradient (Cylindrical Shading)
-  const fabricGrad = ctx.createLinearGradient(ls.x - arm, 0, rs.x + arm, 0);
-  fabricGrad.addColorStop(0, 'rgba(0,0,0,0.4)');
-  fabricGrad.addColorStop(0.2, color);
-  fabricGrad.addColorStop(0.5, accent);
-  fabricGrad.addColorStop(0.8, color);
-  fabricGrad.addColorStop(1, 'rgba(0,0,0,0.4)');
-
-  const definePath = () => {
-    ctx.beginPath();
-    ctx.moveTo(cx + nw, topY);
-    ctx.lineTo(rs.x + arm * 0.13, topY - bodyH * 0.04);
-    ctx.lineTo(rs.x + arm, topY + bodyH * 0.02);
-    ctx.lineTo(rs.x + arm * 0.82, topY + bodyH * 0.33);
-    ctx.lineTo(rs.x * 0.92 + cx * 0.08, topY + bodyH * 0.36);
-    ctx.lineTo(rs.x * 0.55 + cx * 0.45, hipY);
-    ctx.lineTo(ls.x * 0.55 + cx * 0.45, hipY);
-    ctx.lineTo(ls.x * 0.92 + cx * 0.08, topY + bodyH * 0.36);
-    ctx.lineTo(ls.x - arm * 0.82, topY + bodyH * 0.33);
-    ctx.lineTo(ls.x - arm, topY + bodyH * 0.02);
-    ctx.lineTo(ls.x - arm * 0.13, topY - bodyH * 0.04);
-    ctx.lineTo(cx - nw, topY);
-    ctx.quadraticCurveTo(cx, topY + nd * 1.6, cx + nw, topY);
-    ctx.closePath();
-  };
-
-  // 1. Edge Shadow (AO)
-  ctx.save();
-  ctx.globalAlpha = 0.3;
-  ctx.filter = 'blur(12px)';
-  definePath();
-  ctx.fillStyle = '#000';
-  ctx.fill();
-  ctx.restore();
-
-  // 2. Main Fabric
-  definePath();
-  ctx.fillStyle = fabricGrad;
-  ctx.fill();
-
-  // 3. Fabric Grain (Noise)
-  ctx.save();
-  ctx.clip();
-  ctx.globalAlpha = 0.06;
-  for (let i = 0; i < 400; i++) {
-    ctx.fillStyle = Math.random() > 0.5 ? '#fff' : '#000';
-    ctx.fillRect(ls.x - arm + Math.random() * (sw + arm * 2), topY + Math.random() * bodyH, 1, 1);
-  }
-  ctx.restore();
-
-  // 4. Details
-  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Floating Label
-  ctx.save();
-  ctx.translate(rs.x + arm * 0.3, topY - 30);
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 80, 40, 8);
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.fill();
-  ctx.fillStyle = '#000';
-  ctx.font = '900 11px Outfit, sans-serif';
-  ctx.fillText(name.toUpperCase(), 10, 16);
-  ctx.fillStyle = accent;
-  ctx.fillText(`$${price}`, 10, 30);
-  ctx.restore();
-
-  ctx.restore();
-}
-
-// ── AR: Bottom Wear ───────────────────────────────────────────────
-// ── AR: Bottom Wear ───────────────────────────────────────────────
-function drawBottomWear(ctx: CanvasRenderingContext2D, lh: P, rh: P, lk: P, rk: P, la: P, ra: P, color: string, accent: string, style: string) {
-  ctx.save();
-  const hipMidX = (lh.x + rh.x) / 2, hipMidY = (lh.y + rh.y) / 2;
-  const hipW = Math.hypot(rh.x - lh.x, rh.y - lh.y) * 1.35; // slightly wider hips for cloth
-  const hipTilt = Math.atan2(rh.y - lh.y, rh.x - lh.x);
-  
-  // Fabric material logic
-  const createFabricGradient = (x1: number, y1: number, x2: number, y2: number, isLeg = false) => {
-    const grad = ctx.createLinearGradient(x1, y1, x2, y2);
-    if (isLeg) {
-      grad.addColorStop(0, 'rgba(0,0,0,0.65)'); // deep outseam shadow
-      grad.addColorStop(0.15, color);
-      grad.addColorStop(0.4, accent); // front thigh highlight
-      grad.addColorStop(0.7, color);
-      grad.addColorStop(0.9, 'rgba(0,0,0,0.4)'); // inner thigh shadow
-      grad.addColorStop(1, 'rgba(0,0,0,0.7)'); // deep inseam shadow
-    } else {
-      grad.addColorStop(0, 'rgba(0,0,0,0.5)');
-      grad.addColorStop(0.25, color);
-      grad.addColorStop(0.5, accent);
-      grad.addColorStop(0.75, color);
-      grad.addColorStop(1, 'rgba(0,0,0,0.5)');
-    }
-    return grad;
-  };
-
-  const applyMaterial = (mainPath: () => void, bounds: {x:number, y:number, w:number, h:number}, isLeg = false, legIdx = 0) => {
-    ctx.save();
-    
-    // 1. Ambient Occlusion (soft drop shadow)
-    ctx.save();
-    ctx.shadowBlur = 35;
-    ctx.shadowColor = 'rgba(0,0,0,0.7)';
-    ctx.globalAlpha = 0.4;
-    mainPath();
-    ctx.fillStyle = '#000';
-    ctx.fill();
-    ctx.restore();
-
-    // 2. Base Fabric & Cylindrical Shading
-    mainPath();
-    ctx.fillStyle = createFabricGradient(bounds.x, bounds.y, bounds.x + bounds.w, bounds.y, isLeg);
-    ctx.fill();
-
-    // 3. Dynamic Fabric Folds (Creases)
-    ctx.save();
-    ctx.clip();
-    ctx.globalAlpha = 0.35;
-    for (let f = 0; f < (isLeg ? 5 : 8); f++) {
-      const fx = bounds.x + bounds.w * (0.1 + Math.random() * 0.8);
-      const fy = bounds.y + bounds.h * (isLeg ? Math.random() * 0.8 : Math.random() * 1);
-      const fh = bounds.h * (0.2 + Math.random() * 0.4);
-      const fw = bounds.w * (0.05 + Math.random() * 0.1);
-      
-      const foldGrad = ctx.createLinearGradient(fx - fw, 0, fx + fw, 0);
-      foldGrad.addColorStop(0, 'transparent');
-      foldGrad.addColorStop(0.3, 'rgba(255,255,255,0.15)'); // highlight ridge
-      foldGrad.addColorStop(0.6, 'rgba(0,0,0,0.4)'); // shadow valley
-      foldGrad.addColorStop(1, 'transparent');
-      
-      ctx.beginPath();
-      if (isLeg) {
-        // V-shaped tension folds near crotch/knees
-        ctx.moveTo(fx, fy);
-        ctx.quadraticCurveTo(fx + (legIdx===1?fw:-fw)*3, fy + fh/2, fx + (legIdx===1?fw:-fw), fy + fh);
-      } else {
-        // Vertical drape folds for skirt/hips
-        ctx.moveTo(fx, bounds.y);
-        ctx.quadraticCurveTo(fx + fw * (Math.random() - 0.5)*2, fy + fh/2, fx, bounds.y + bounds.h);
-      }
-      ctx.lineWidth = fw * 3;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = foldGrad;
-      ctx.stroke();
-    }
-    
-    // 4. Fabric Texture (Noise grain)
-    ctx.globalAlpha = 0.04;
-    for (let i = 0; i < bounds.w * bounds.h * 0.03; i++) {
-      ctx.fillStyle = Math.random() > 0.5 ? '#fff' : '#000';
-      ctx.fillRect(bounds.x + Math.random() * bounds.w, bounds.y + Math.random() * bounds.h, 1.5, 1.5);
-    }
-    ctx.restore();
-
-    // 5. Seams & Edges
-    mainPath();
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.restore();
-  };
-
-  // Rendering logic based on style
-  if (style === 'skirt') {
-    const hemY = (lk.y + rk.y) / 2 + hipW * 0.2; // flows down to knee level
-    const flare = hipW * 0.7; // A-line skirt flare
-    const ctlY = hipMidY + (hemY - hipMidY) * 0.5; // control point for drape
-
-    const skirtPath = () => {
-      ctx.beginPath();
-      // Waist
-      ctx.moveTo(lh.x - hipW * 0.5, lh.y);
-      ctx.lineTo(rh.x + hipW * 0.5, rh.y);
-      // Right side curve
-      ctx.quadraticCurveTo(rh.x + hipW * 0.5 + flare*0.4, ctlY, hipMidX + hipW * 0.5 + flare, hemY);
-      // Hemline curve (3D cylinder bottom)
-      ctx.quadraticCurveTo(hipMidX, hemY + hipW*0.3, hipMidX - hipW * 0.5 - flare, hemY);
-      // Left side curve
-      ctx.quadraticCurveTo(lh.x - hipW * 0.5 - flare*0.4, ctlY, lh.x - hipW * 0.5, lh.y);
-      ctx.closePath();
-    };
-    
-    const bounds = { x: hipMidX - hipW*0.5 - flare, y: hipMidY, w: hipW + flare*2, h: hemY - hipMidY + hipW*0.3 };
-    applyMaterial(skirtPath, bounds);
-
-    // Inner back hem shadow for 3D volume
-    ctx.save();
-    ctx.clip(new Path2D(`M ${hipMidX + hipW * 0.5 + flare} ${hemY} Q ${hipMidX} ${hemY + hipW*0.3} ${hipMidX - hipW * 0.5 - flare} ${hemY} Q ${hipMidX} ${hemY - hipW*0.1} ${hipMidX + hipW * 0.5 + flare} ${hemY} Z`));
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fill();
-    ctx.restore();
-
-  } else {
-    // PANTS or SHORTS
-    const isShorts = style === 'shorts';
-    const bL = isShorts ? lk : la;
-    const bR = isShorts ? rk : ra;
-    const leW = hipW * (isShorts ? 0.45 : 0.35); // leg width
-    const crotchY = Math.min(lk.y, rk.y) - (Math.min(lk.y, rk.y) - hipMidY) * (isShorts ? 0.3 : 0.6); // dynamic crotch drop
-
-    const renderLeg = (hip: P, knee: P, ankle: P, isRight: boolean) => {
-      const dir = isRight ? 1 : -1;
-      const hx = hip.x + dir * hipW * 0.45; // outer hip
-      const cx = hipMidX + dir * hipW * 0.1; // inner crotch
-      
-      const outKneeX = knee.x + dir * leW * 0.9;
-      const inKneeX = knee.x - dir * leW * 0.7;
-      
-      const outAnkleX = ankle.x + dir * leW;
-      const inAnkleX = ankle.x - dir * leW;
-      
-      const legPath = () => {
-        ctx.beginPath();
-        // Waist top
-        ctx.moveTo(cx, hipMidY);
-        ctx.lineTo(hx, hip.y);
-        // Outseam
-        ctx.quadraticCurveTo(hx + dir * leW * 0.2, (hip.y + knee.y)/2, outKneeX, knee.y);
-        ctx.lineTo(outAnkleX, ankle.y);
-        // Hem
-        ctx.quadraticCurveTo(ankle.x, ankle.y + leW * 0.3, inAnkleX, ankle.y);
-        // Inseam
-        ctx.lineTo(inKneeX, knee.y);
-        ctx.quadraticCurveTo(cx - dir * leW * 0.1, (crotchY + knee.y)/2, cx, crotchY);
-        ctx.closePath();
-      };
-
-      const boundsX = Math.min(hx, cx, outAnkleX, inAnkleX);
-      const boundsW = Math.max(hx, cx, outAnkleX, inAnkleX) - boundsX;
-      applyMaterial(legPath, { x: boundsX, y: hipMidY, w: boundsW, h: ankle.y - hipMidY }, true, isRight?1:0);
-
-      // Detail: Outseam stitch line
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(hx, hip.y);
-      ctx.quadraticCurveTo(hx + dir * leW * 0.2, (hip.y + knee.y)/2, outKneeX, knee.y);
-      ctx.lineTo(outAnkleX, ankle.y);
-      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    // Render back leg first (whichever is higher Y, simple depth sort)
-    if (bL.y < bR.y) {
-      renderLeg(lh, lk, bL, false);
-      renderLeg(rh, rk, bR, true);
-    } else {
-      renderLeg(rh, rk, bR, true);
-      renderLeg(lh, lk, bL, false);
-    }
-
-    // Crotch overlap / fly detail
-    ctx.beginPath();
-    ctx.moveTo(hipMidX, hipMidY);
-    ctx.lineTo(hipMidX, crotchY + hipW * 0.1);
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    // Fly stitching
-    ctx.beginPath();
-    ctx.moveTo(hipMidX - hipW * 0.08, hipMidY);
-    ctx.quadraticCurveTo(hipMidX - hipW * 0.1, crotchY, hipMidX, crotchY + hipW * 0.05);
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // 6. DETAILED 3D WAISTBAND
-  ctx.save();
-  ctx.translate(hipMidX, hipMidY);
-  ctx.rotate(hipTilt);
-  
-  const wbH = 22; // waistband height
-  const wbW = hipW * 1.05;
-  const wbY = -12;
-  
-  // Waistband base
-  ctx.beginPath();
-  ctx.roundRect(-wbW/2, wbY, wbW, wbH, [4, 4, 6, 6]);
-  
-  const wbGrad = ctx.createLinearGradient(-wbW/2, 0, wbW/2, 0);
-  wbGrad.addColorStop(0, 'rgba(0,0,0,0.8)');
-  wbGrad.addColorStop(0.2, color);
-  wbGrad.addColorStop(0.5, accent);
-  wbGrad.addColorStop(0.8, color);
-  wbGrad.addColorStop(1, 'rgba(0,0,0,0.8)');
-  
-  ctx.fillStyle = wbGrad;
-  ctx.fill();
-  
-  // Top/bottom edge highlights
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(-wbW/2, wbY + 1.5); ctx.lineTo(wbW/2, wbY + 1.5); ctx.stroke();
-  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(-wbW/2, wbY + wbH); ctx.lineTo(wbW/2, wbY + wbH); ctx.stroke();
-
-  // Belt loops
-  ctx.fillStyle = color;
-  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.lineWidth = 1;
-  const drawLoop = (x: number) => {
-    ctx.beginPath();
-    ctx.roundRect(x - 4, wbY - 2, 8, wbH + 4, 2);
-    ctx.fill(); ctx.stroke();
-    // loop highlight
-    ctx.fillStyle = 'rgba(255,255,255,0.3)';
-    ctx.fillRect(x - 2, wbY, 2, wbH);
-  };
-  drawLoop(-wbW * 0.35);
-  drawLoop(wbW * 0.35);
-  drawLoop(-wbW * 0.15);
-  drawLoop(wbW * 0.15);
-
-  // Center Button
-  ctx.beginPath();
-  ctx.arc(0, wbY + wbH/2, 6, 0, Math.PI * 2);
-  ctx.fillStyle = '#b87333'; // copper/brass button
-  ctx.fill();
-  ctx.strokeStyle = '#5c3a1a';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.beginPath(); ctx.arc(0, wbY + wbH/2, 3, 0, Math.PI*2);
-  ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.stroke();
-
-  ctx.restore();
-  ctx.restore();
-}
-
-// ── Component ─────────────────────────────────────────────────────
 export default function Home() {
   const webcamRef = useRef<Webcam>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stripRef = useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState<Tab>('eyewear');
-  const [selEyewear, setSelEyewear] = useState(EYEWEAR[0]);
-  const [selTop, setSelTop] = useState(TOPS[0]);
-  const [selBottom, setSelBottom] = useState(BOTTOMS[0]);
-  const [flash, setFlash] = useState(false);
+  const mirrorStageRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoImgRef = useRef<HTMLImageElement | null>(null);
+
+  const smoothedFaceLm = useRef<Point2D[]>([]);
+  const smoothedPoseLm = useRef<Point2D[]>([]);
+  const photoLandmarksRef = useRef<{ face: Point2D[] | null; pose: Point2D[] | null }>({
+    face: null,
+    pose: null,
+  });
+
+  const { poseLandmarker, faceLandmarker, isLoaded, phase, progress, loadingStatus } = useMediaPipe();
+  const [loadingDismissed, setLoadingDismissed] = useState(false);
+
+  // Catalog & Browsing
+  const [activeTab, setActiveTab] = useState<Category>('eyewear');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTag, setActiveTag] = useState<string>('All');
+  const [inspectedItem, setInspectedItem] = useState<CatalogItem>(EYEWEAR[0]);
+
+  // Equipped AR Layers (wear simultaneously!)
+  const [equippedEyewear, setEquippedEyewear] = useState<CatalogItem | null>(EYEWEAR[0]);
+  const [equippedTop, setEquippedTop] = useState<CatalogItem | null>(null);
+  const [equippedBottom, setEquippedBottom] = useState<CatalogItem | null>(null);
+  const [equippedOutfit, setEquippedOutfit] = useState<CatalogItem | null>(null);
+
+  // Selected color variant per item ID + selected size per item ID
+  const [variantMap, setVariantMap] = useState<Record<string, ColorVariant>>({});
+  const [sizeMap, setSizeMap] = useState<Record<string, string>>({});
+
+  // Fit Calibration
+  const [showFitPanel, setShowFitPanel] = useState(false);
+  const [eyewearFit, setEyewearFit] = useState<FitAdjustments>({ scale: 1, offsetY: 0 });
+  const [apparelFit, setApparelFit] = useState<FitAdjustments>({ scale: 1, offsetY: 0 });
+
+  // Mirror & Camera Controls
+  const [sourceMode, setSourceMode] = useState<'camera' | 'photo'>('camera');
+  const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [showHud, setShowHud] = useState(false);
+  const [isTracking, setIsTracking] = useState(false);
+
+  // Before / After Interactive Split Curtain
   const [showBefore, setShowBefore] = useState(false);
-  const smoothedFaceLm = useRef<P[]>([]);
-  const smoothedPoseLm = useRef<P[]>([]);
-  const { poseLandmarker, faceLandmarker, isLoaded, loadingStatus } = useMediaPipe();
+  const [splitPercent, setSplitPercent] = useState(50);
+  const isDraggingSplit = useRef(false);
 
-  const catalog = activeTab === 'eyewear' ? EYEWEAR : activeTab === 'tops' ? TOPS : BOTTOMS;
-  const selected = activeTab === 'eyewear' ? selEyewear : activeTab === 'tops' ? selTop : selBottom;
-  const selId = selected.id;
+  // Capture & Lookbook
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [flash, setFlash] = useState(false);
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
 
-  const setSelected = (item: CatalogItem) => {
-    if (activeTab === 'eyewear') setSelEyewear(item);
-    else if (activeTab === 'tops') setSelTop(item);
-    else setSelBottom(item);
-  };
+  // Bag & Toast
+  const [cart, setCart] = useState<CartEntry[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Snapshot
-  const handleSnapshot = useCallback(() => {
-    const v = webcamRef.current?.video, c = canvasRef.current; if (!v || !c) return;
-    setFlash(true); setTimeout(() => setFlash(false), 200);
-    const s = document.createElement('canvas'); s.width = v.videoWidth; s.height = v.videoHeight;
-    const x = s.getContext('2d')!; x.translate(s.width, 0); x.scale(-1, 1); x.drawImage(v, 0, 0); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(c, 0, 0);
-    const a = document.createElement('a'); a.href = s.toDataURL('image/png'); a.download = `aura-${Date.now()}.png`; a.click();
+  // Mobile Dock Expand/Collapse
+  const [mobileSheetExpanded, setMobileSheetExpanded] = useState(true);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2400);
   }, []);
 
-  // When tab changes, scroll strip back to start
-  useEffect(() => { stripRef.current?.scrollTo({ left: 0, behavior: 'smooth' }); }, [activeTab]);
+  // Helper to resolve current variant colors for any item
+  const getItemColors = useCallback(
+    (item: CatalogItem) => {
+      const chosen = variantMap[item.id];
+      if (chosen) {
+        return {
+          name: chosen.name,
+          primary: chosen.primary,
+          accent: chosen.accent,
+          lensColor: chosen.lensColor ?? item.lensColor ?? 'rgba(180,160,80,0.38)',
+        };
+      }
+      const fallbackVariant = item.variants?.[0];
+      return {
+        name: fallbackVariant?.name ?? 'Signature',
+        primary: item.frameColor ?? item.color ?? '#1e293b',
+        accent: item.accent,
+        lensColor: item.lensColor ?? 'rgba(180,160,80,0.38)',
+      };
+    },
+    [variantMap]
+  );
 
-  // AR loop
+  const inspectedColors = getItemColors(inspectedItem);
+  const activeAccent = inspectedColors.accent;
+
+  // Filtered catalog list
+  const rawCategoryItems = useMemo(() => {
+    switch (activeTab) {
+      case 'eyewear':
+        return EYEWEAR;
+      case 'tops':
+        return TOPS;
+      case 'bottoms':
+        return BOTTOMS;
+      case 'outfits':
+        return OUTFITS;
+    }
+  }, [activeTab]);
+
+  const availableTags = useMemo(() => {
+    const tags = Array.from(new Set(rawCategoryItems.map((i) => i.tag)));
+    return ['All', ...tags];
+  }, [rawCategoryItems]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return rawCategoryItems.filter((item) => {
+      const tagMatch = activeTag === 'All' || item.tag === activeTag;
+      const searchMatch =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.tag.toLowerCase().includes(q) ||
+        (item.description?.toLowerCase().includes(q) ?? false);
+      return tagMatch && searchMatch;
+    });
+  }, [rawCategoryItems, activeTag, searchQuery]);
+
+  // Equip or switch item when clicked
+  const equipItem = useCallback((item: CatalogItem) => {
+    setInspectedItem(item);
+    setActiveTab(item.category);
+    if (item.category === 'eyewear') {
+      setEquippedEyewear(item);
+    } else if (item.category === 'tops') {
+      setEquippedOutfit(null);
+      setEquippedTop(item);
+    } else if (item.category === 'bottoms') {
+      setEquippedOutfit(null);
+      setEquippedBottom(item);
+    } else if (item.category === 'outfits') {
+      setEquippedTop(null);
+      setEquippedBottom(null);
+      setEquippedOutfit(item);
+    }
+  }, []);
+
+  const isItemEquipped = useCallback(
+    (item: CatalogItem) => {
+      if (item.category === 'eyewear') return equippedEyewear?.id === item.id;
+      if (item.category === 'tops') return equippedTop?.id === item.id;
+      if (item.category === 'bottoms') return equippedBottom?.id === item.id;
+      return equippedOutfit?.id === item.id;
+    },
+    [equippedEyewear, equippedTop, equippedBottom, equippedOutfit]
+  );
+
+  const toggleEquipInspected = () => {
+    if (isItemEquipped(inspectedItem)) {
+      if (inspectedItem.category === 'eyewear') setEquippedEyewear(null);
+      else if (inspectedItem.category === 'tops') setEquippedTop(null);
+      else if (inspectedItem.category === 'bottoms') setEquippedBottom(null);
+      else setEquippedOutfit(null);
+    } else {
+      equipItem(inspectedItem);
+    }
+  };
+
+  // Size helpers
+  const sizeOptions =
+    inspectedItem.category === 'eyewear'
+      ? ['Narrow', 'Standard', 'Wide']
+      : ['XS', 'S', 'M', 'L', 'XL'];
+  const currentSize =
+    sizeMap[inspectedItem.id] ?? (inspectedItem.category === 'eyewear' ? 'Standard' : 'M');
+
+  // Add to Bag
+  const handleAddToBag = (itemToAdd: CatalogItem = inspectedItem) => {
+    const colors = getItemColors(itemToAdd);
+    const size =
+      sizeMap[itemToAdd.id] ?? (itemToAdd.category === 'eyewear' ? 'Standard' : 'M');
+    const key = `${itemToAdd.id}::${colors.name}::${size}`;
+
+    setCart((prev) => {
+      const existing = prev.find((e) => e.key === key);
+      if (existing) {
+        return prev.map((e) => (e.key === key ? { ...e, quantity: e.quantity + 1 } : e));
+      }
+      return [
+        ...prev,
+        {
+          key,
+          item: itemToAdd,
+          variantName: colors.name,
+          primaryColor: colors.primary,
+          accentColor: colors.accent,
+          size,
+          quantity: 1,
+        },
+      ];
+    });
+    showToast(`Added ${itemToAdd.name} (${colors.name}) to bag`);
+  };
+
+  // Core AR frame renderer (shared between live webcam & uploaded photo)
+  const renderARFrame = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      faceLm: Point2D[] | null,
+      poseLm: Point2D[] | null,
+      sourceEl?: HTMLVideoElement | HTMLImageElement,
+      mirrored = true
+    ) => {
+      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+      // 1. Pose / Apparel Layer (draw bottoms before tops for natural layering)
+      if (poseLm && poseLm.length > 0) {
+        if (equippedOutfit) {
+          const oc = getItemColors(equippedOutfit);
+          drawOutfit(
+            ctx,
+            poseLm,
+            equippedOutfit.topColor ?? oc.primary,
+            oc.accent,
+            equippedOutfit.bottomColor ?? oc.primary,
+            oc.accent,
+            equippedOutfit.bottomStyle ?? 'pants',
+            apparelFit
+          );
+        } else {
+          if (
+            equippedBottom &&
+            poseLm[23] &&
+            poseLm[24] &&
+            poseLm[25] &&
+            poseLm[26] &&
+            poseLm[27] &&
+            poseLm[28]
+          ) {
+            const bc = getItemColors(equippedBottom);
+            drawBottomWear(
+              ctx,
+              poseLm[23],
+              poseLm[24],
+              poseLm[25],
+              poseLm[26],
+              poseLm[27],
+              poseLm[28],
+              bc.primary,
+              bc.accent,
+              equippedBottom.style ?? 'pants',
+              apparelFit
+            );
+          }
+          if (equippedTop && poseLm[11] && poseLm[12] && poseLm[23] && poseLm[24]) {
+            const tc = getItemColors(equippedTop);
+            drawTopWear(
+              ctx,
+              poseLm[11],
+              poseLm[12],
+              poseLm[23],
+              poseLm[24],
+              tc.primary,
+              tc.accent,
+              apparelFit
+            );
+          }
+        }
+        if (showHud) {
+          drawPoseSkeleton(ctx, poseLm, activeAccent);
+        }
+      }
+
+      // 2. Face / Eyewear Layer
+      if (faceLm && faceLm.length > 0) {
+        if (equippedEyewear) {
+          const ec = getItemColors(equippedEyewear);
+          drawGlasses(
+            ctx,
+            faceLm,
+            equippedEyewear.shape ?? 'square',
+            ec.primary,
+            ec.lensColor,
+            ec.accent,
+            sourceEl,
+            eyewearFit,
+            mirrored
+          );
+        }
+        if (showHud) {
+          drawFaceMeshHud(ctx, faceLm, activeAccent);
+        }
+      }
+    },
+    [
+      equippedOutfit,
+      equippedBottom,
+      equippedTop,
+      equippedEyewear,
+      getItemColors,
+      apparelFit,
+      eyewearFit,
+      showHud,
+      activeAccent,
+    ]
+  );
+
+  // Live Webcam AR Loop
   useEffect(() => {
-    if (!isLoaded) return;
-    let raf: number, last = -1;
+    if (!isLoaded || sourceMode !== 'camera') return;
+    let raf: number;
+    let lastVideoTime = -1;
+    let lastTrackingState = false;
+
+    const needsFace = Boolean(equippedEyewear) || showHud;
+    const needsPose = Boolean(equippedTop || equippedBottom || equippedOutfit) || showHud;
+
     const tick = () => {
-      const video = webcamRef.current?.video, canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) { raf = requestAnimationFrame(tick); return; }
+      const video = webcamRef.current?.video;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+
       if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
       if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d'); if (!ctx) return;
-      if (last === video.currentTime) { raf = requestAnimationFrame(tick); return; }
-      last = video.currentTime;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      if (lastVideoTime === video.currentTime) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      lastVideoTime = video.currentTime;
+
       const now = performance.now();
-      const W = canvas.width, H = canvas.height;
-      const px = (l: { x: number, y: number }) => ({ x: (1 - l.x) * W, y: l.y * H });
-      if (activeTab === 'eyewear' && faceLandmarker) {
+      const W = canvas.width;
+      const H = canvas.height;
+      const px = (l: { x: number; y: number }): Point2D => ({
+        x: (1 - l.x) * W,
+        y: l.y * H,
+      });
+
+      let detectedFace: Point2D[] | null = null;
+      let detectedPose: Point2D[] | null = null;
+
+      if (needsFace && faceLandmarker) {
         const res = faceLandmarker.detectForVideo(video, now);
         if (res.faceLandmarks?.length) {
           const rawLm = res.faceLandmarks[0].map(px);
-          const alpha = 0.6;
-          if (smoothedFaceLm.current.length === 0) smoothedFaceLm.current = rawLm;
-          else {
+          const alpha = 0.62;
+          if (smoothedFaceLm.current.length !== rawLm.length) {
+            smoothedFaceLm.current = rawLm;
+          } else {
             smoothedFaceLm.current = rawLm.map((p, i) => ({
               x: p.x * alpha + smoothedFaceLm.current[i].x * (1 - alpha),
-              y: p.y * alpha + smoothedFaceLm.current[i].y * (1 - alpha)
+              y: p.y * alpha + smoothedFaceLm.current[i].y * (1 - alpha),
             }));
           }
-          drawGlasses(ctx, smoothedFaceLm.current, selEyewear.shape!, selEyewear.frameColor!, selEyewear.lensColor!, selEyewear.accent, video);
+          detectedFace = smoothedFaceLm.current;
         }
       }
-      if ((activeTab === 'tops' || activeTab === 'bottoms') && poseLandmarker) {
-        const res = poseLandmarker.detectForVideo(video, now);
+
+      if (needsPose && poseLandmarker) {
+        const res = poseLandmarker.detectForVideo(video, now + 0.1);
         if (res.landmarks?.length) {
           const rawLm = res.landmarks[0].map(px);
-          const alpha = 0.45; // More smoothing for pose
-          if (smoothedPoseLm.current.length === 0) smoothedPoseLm.current = rawLm;
-          else {
+          const alpha = 0.45;
+          if (smoothedPoseLm.current.length !== rawLm.length) {
+            smoothedPoseLm.current = rawLm;
+          } else {
             smoothedPoseLm.current = rawLm.map((p, i) => ({
-              x: p.x * alpha + (smoothedPoseLm.current[i]?.x || p.x) * (1 - alpha),
-              y: p.y * alpha + (smoothedPoseLm.current[i]?.y || p.y) * (1 - alpha)
+              x: p.x * alpha + (smoothedPoseLm.current[i]?.x ?? p.x) * (1 - alpha),
+              y: p.y * alpha + (smoothedPoseLm.current[i]?.y ?? p.y) * (1 - alpha),
             }));
           }
-          const lm = smoothedPoseLm.current;
-          if (activeTab === 'tops') {
-            if (lm[11] && lm[12] && lm[23] && lm[24]) drawTopWear(ctx, lm[11], lm[12], lm[23], lm[24], selTop.color!, selTop.accent, selTop.name, selTop.price);
-          } else {
-            if (lm[23] && lm[24] && lm[25] && lm[26] && lm[27] && lm[28]) drawBottomWear(ctx, lm[23], lm[24], lm[25], lm[26], lm[27], lm[28], selBottom.color!, selBottom.accent, selBottom.style!);
-          }
+          detectedPose = smoothedPoseLm.current;
         }
       }
+
+      const trackingNow = Boolean(detectedFace || detectedPose);
+      if (trackingNow !== lastTrackingState) {
+        lastTrackingState = trackingNow;
+        setIsTracking(trackingNow);
+      }
+
+      renderARFrame(ctx, detectedFace, detectedPose, video, true);
       raf = requestAnimationFrame(tick);
     };
-    tick(); return () => cancelAnimationFrame(raf);
-  }, [isLoaded, faceLandmarker, poseLandmarker, activeTab, selEyewear, selTop, selBottom]);
 
-  const accentColor = selected.accent ?? '#a855f7';
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [
+    isLoaded,
+    sourceMode,
+    faceLandmarker,
+    poseLandmarker,
+    equippedEyewear,
+    equippedTop,
+    equippedBottom,
+    equippedOutfit,
+    showHud,
+    renderARFrame,
+  ]);
+
+  // Uploaded Photo Detection & Redraw
+  const processUploadedPhoto = useCallback(
+    (img: HTMLImageElement) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.width = img.naturalWidth || 720;
+      canvas.height = img.naturalHeight || 960;
+      const W = canvas.width;
+      const H = canvas.height;
+      const px = (l: { x: number; y: number }): Point2D => ({
+        x: l.x * W,
+        y: l.y * H,
+      });
+
+      const now = performance.now();
+      let faceLm: Point2D[] | null = null;
+      let poseLm: Point2D[] | null = null;
+
+      try {
+        if (faceLandmarker) {
+          const fRes = faceLandmarker.detectForVideo(img, now);
+          if (fRes.faceLandmarks?.length) {
+            faceLm = fRes.faceLandmarks[0].map(px);
+          }
+        }
+        if (poseLandmarker) {
+          const pRes = poseLandmarker.detectForVideo(img, now + 2);
+          if (pRes.landmarks?.length) {
+            poseLm = pRes.landmarks[0].map(px);
+          }
+        }
+      } catch (err) {
+        console.warn('Photo detection warning:', err);
+      }
+
+      photoLandmarksRef.current = { face: faceLm, pose: poseLm };
+      setIsTracking(Boolean(faceLm || poseLm));
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        renderARFrame(ctx, faceLm, poseLm, img, false);
+      }
+    },
+    [faceLandmarker, poseLandmarker, renderARFrame]
+  );
+
+  // Re-render photo AR canvas whenever equipped items or fit change
+  useEffect(() => {
+    if (sourceMode !== 'photo' || !photoImgRef.current || !isLoaded) return;
+    const img = photoImgRef.current;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (!photoLandmarksRef.current.face && !photoLandmarksRef.current.pose) {
+      processUploadedPhoto(img);
+    } else {
+      renderARFrame(
+        ctx,
+        photoLandmarksRef.current.face,
+        photoLandmarksRef.current.pose,
+        img,
+        false
+      );
+    }
+  }, [sourceMode, isLoaded, processUploadedPhoto, renderARFrame]);
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    photoLandmarksRef.current = { face: null, pose: null };
+    setUploadedPhotoUrl(url);
+    setSourceMode('photo');
+    setCameraError(null);
+    e.target.value = '';
+  };
+
+  // Snapshot Capture (works in both camera and photo modes!)
+  const captureSnapshot = useCallback(() => {
+    const arCanvas = canvasRef.current;
+    if (!arCanvas) return;
+
+    const out = document.createElement('canvas');
+    out.width = arCanvas.width || 1280;
+    out.height = arCanvas.height || 720;
+    const x = out.getContext('2d');
+    if (!x) return;
+
+    if (sourceMode === 'camera') {
+      const v = webcamRef.current?.video;
+      if (!v || v.videoWidth === 0) return;
+      out.width = v.videoWidth;
+      out.height = v.videoHeight;
+      x.save();
+      x.translate(out.width, 0);
+      x.scale(-1, 1);
+      x.drawImage(v, 0, 0, out.width, out.height);
+      x.restore();
+    } else if (photoImgRef.current) {
+      x.drawImage(photoImgRef.current, 0, 0, out.width, out.height);
+    } else {
+      return;
+    }
+
+    x.drawImage(arCanvas, 0, 0, out.width, out.height);
+
+    // Subtle Aura Try-On Lookbook watermark
+    x.save();
+    x.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    x.beginPath();
+    x.roundRect(18, out.height - 46, 174, 28, 99);
+    x.fill();
+    x.fillStyle = '#ffffff';
+    x.font = '700 12px Outfit, Inter, sans-serif';
+    x.fillText('AURA ATELIER TRY-ON', 32, out.height - 28);
+    x.restore();
+
+    setFlash(true);
+    setTimeout(() => setFlash(false), 260);
+
+    const activeNames = [
+      equippedEyewear?.name,
+      equippedOutfit?.name,
+      equippedTop?.name,
+      equippedBottom?.name,
+    ].filter(Boolean);
+
+    const snap: Snapshot = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      url: out.toDataURL('image/png'),
+      ts: Date.now(),
+      label: activeNames.length > 0 ? activeNames.join(' + ') : 'Studio Look',
+    };
+    setSnapshots((prev) => [snap, ...prev].slice(0, 8));
+    showToast('Look saved to Lookbook');
+  }, [sourceMode, equippedEyewear, equippedOutfit, equippedTop, equippedBottom, showToast]);
+
+  const startTimerCapture = () => {
+    if (countdown !== null) return;
+    setCountdown(3);
+  };
+
+  useEffect(() => {
+    if (countdown === null) return;
+    const timer = setTimeout(() => {
+      if (countdown <= 1) {
+        setCountdown(null);
+        captureSnapshot();
+      } else {
+        setCountdown(countdown - 1);
+      }
+    }, 950);
+    return () => clearTimeout(timer);
+  }, [countdown, captureSnapshot]);
+
+  // Split Curtain Pointer Drag
+  const updateSplitFromPointer = (clientX: number) => {
+    const el = mirrorStageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pct = Math.max(8, Math.min(92, ((clientX - rect.left) / rect.width) * 100));
+    setSplitPercent(pct);
+  };
+
+  const equippedList = [
+    equippedEyewear && { type: 'Eyewear', item: equippedEyewear, clear: () => setEquippedEyewear(null) },
+    equippedOutfit && { type: 'Outfit', item: equippedOutfit, clear: () => setEquippedOutfit(null) },
+    equippedTop && { type: 'Top', item: equippedTop, clear: () => setEquippedTop(null) },
+    equippedBottom && { type: 'Bottom', item: equippedBottom, clear: () => setEquippedBottom(null) },
+  ].filter(Boolean) as { type: string; item: CatalogItem; clear: () => void }[];
+
+  const totalBagCount = cart.reduce((sum, e) => sum + e.quantity, 0);
+  const currentFit = activeTab === 'eyewear' ? eyewearFit : apparelFit;
+  const setCurrentFit = activeTab === 'eyewear' ? setEyewearFit : setApparelFit;
 
   return (
-    <div className="relative w-full h-screen bg-black overflow-hidden">
-      {/* ── Flash ── */}
-      {flash && <div className="fixed inset-0 z-[999] bg-white/40 pointer-events-none" />}
+    <div className="studio-shell">
+      {/* Loading Overlay */}
+      {!isLoaded && !loadingDismissed && (
+        <LoadingScreen
+          phase={phase}
+          progress={progress}
+          status={loadingStatus}
+          onDismiss={() => setLoadingDismissed(true)}
+        />
+      )}
 
-      {/* ── Full-screen Camera ── */}
-      <div className={`absolute inset-0 transition-all duration-700 ${showBefore ? 'translate-x-[50%]' : ''}`}>
-        <Webcam ref={webcamRef} audio={false} mirrored={true} className="absolute inset-0 w-full h-full object-cover" />
-      </div>
-      
-      {/* ── Before Side (Static Mirror) ── */}
-      {showBefore && (
-        <div className="absolute inset-y-0 left-0 w-1/2 border-r border-white/20 overflow-hidden z-0 bg-black">
-          <Webcam audio={false} mirrored={true} className="absolute inset-0 w-full h-full object-cover opacity-60 grayscale-[30%]" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white/20 font-black text-6xl uppercase tracking-widest pointer-events-none rotate-[-15deg]">Original</div>
+      {/* Camera Flash */}
+      {flash && <div className="capture-flash" />}
+
+      {/* Countdown Overlay */}
+      {countdown !== null && countdown > 0 && (
+        <div className="countdown-overlay">
+          <div className="countdown-number" style={{ color: activeAccent }}>
+            {countdown}
+          </div>
+          <p className="countdown-label">HOLD YOUR POSE</p>
         </div>
       )}
 
-      <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full object-cover z-10 pointer-events-none transition-all duration-700 ${showBefore ? 'translate-x-[50%]' : ''}`} />
-
-      {/* ── Mirror Decorative Elements ── */}
-      <div className="absolute inset-0 z-25 pointer-events-none">
-        <MirrorFrame accent={accentColor} isLoaded={isLoaded} />
-      </div>
-
-      {/* ── Try Yours On Badge (Commercial Style) ── */}
-      {showBefore && (
-        <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-40 animate-bounce">
-          <button onClick={() => setShowBefore(false)}
-            className="px-8 py-3 rounded-full bg-gradient-to-r from-fuchsia-600 to-cyan-500 text-white font-black text-sm shadow-[0_0_30px_rgba(168,85,247,0.5)] flex items-center gap-2">
-            <Zap size={16} fill="white" /> TRY YOURS ON
-          </button>
+      {/* Toast */}
+      {toast && (
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-full bg-black/80 backdrop-blur-xl border border-white/15 text-xs font-semibold text-white flex items-center gap-2 shadow-2xl animate-[fadeIn_0.2s_ease]">
+          <Sparkles size={13} style={{ color: activeAccent }} />
+          {toast}
         </div>
       )}
 
-      {/* ── Bottom dark gradient ── */}
-      <div className="absolute inset-x-0 bottom-0 h-[55%] z-20 pointer-events-none"
-        style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.6) 40%, transparent 100%)' }} />
+      {/* Hidden Photo Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handlePhotoUpload}
+      />
 
-      {/* ── Top gradient ── */}
-      <div className="absolute inset-x-0 top-0 h-28 z-20 pointer-events-none"
-        style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.75) 0%, transparent 100%)' }} />
+      {/* ── MAIN STUDIO LAYOUT ───────────────────────────────────────────── */}
+      <div className="studio-grid">
+        {/* ── LEFT / CENTER: SMART MIRROR VIEWPORT ─────────────────────── */}
+        <main className="mirror-column">
+          {/* Top Bar inside Studio */}
+          <header className="studio-topbar">
+            <div className="flex items-center gap-3">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center border border-white/15 shadow-lg transition-colors"
+                style={{
+                  background: `linear-gradient(135deg, ${activeAccent}44, rgba(255,255,255,0.06))`,
+                  boxShadow: `0 0 20px ${activeAccent}33`,
+                }}
+              >
+                <Sparkles size={17} className="text-white" />
+              </div>
+              <div className="leading-none">
+                <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white">
+                  AURA <span className="font-light text-white/60">ATELIER</span>
+                </h1>
+                <p className="text-[10px] text-white/45 tracking-[0.2em] uppercase mt-0.5">
+                  AI Virtual Fitting Room
+                </p>
+              </div>
+            </div>
 
-      {/* ── TOP BAR ── */}
-      <div className="absolute top-0 inset-x-0 z-30 px-5 pt-5 flex items-center justify-between">
-        {/* Logo */}
-        <div className="flex items-center gap-2.5">
-          <div className="relative w-9 h-9 flex-shrink-0">
-            <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-fuchsia-500 to-cyan-400 blur-sm opacity-80" />
-            <div className="relative w-9 h-9 rounded-full bg-gradient-to-tr from-fuchsia-600 to-cyan-500 flex items-center justify-center shadow-lg">
-              <Zap size={16} className="text-white" />
+            {/* Center AI Status + Source Pill */}
+            <div className="hidden sm:flex items-center gap-2">
+              <div
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-semibold backdrop-blur-xl ${
+                  isLoaded
+                    ? isTracking
+                      ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                      : 'bg-white/5 border-white/15 text-white/75'
+                    : 'bg-amber-500/10 border-amber-400/30 text-amber-300'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isLoaded
+                      ? isTracking
+                        ? 'bg-emerald-400 animate-pulse'
+                        : 'bg-white/50'
+                      : 'bg-amber-400 animate-ping'
+                  }`}
+                />
+                {!isLoaded
+                  ? loadingStatus
+                  : isTracking
+                  ? activeTab === 'eyewear'
+                    ? 'Face Mesh Locked'
+                    : 'Pose Mesh Locked'
+                  : 'Align in Frame'}
+              </div>
+
+              {/* Camera vs Photo Toggle */}
+              <div className="flex items-center p-0.5 rounded-full bg-white/[0.04] border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceMode('camera');
+                    setCameraError(null);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                    sourceMode === 'camera'
+                      ? 'bg-white text-black shadow'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  <Video size={12} /> Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                    sourceMode === 'photo'
+                      ? 'bg-white text-black shadow'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  <Upload size={12} /> Photo
+                </button>
+              </div>
+            </div>
+
+            {/* Right Controls */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="sm:hidden w-9 h-9 rounded-full bg-white/5 border border-white/15 flex items-center justify-center text-white/80 hover:text-white cursor-pointer"
+                title="Upload Photo"
+                aria-label="Upload Photo"
+              >
+                <Upload size={15} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowHud((v) => !v)}
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition-all cursor-pointer ${
+                  showHud
+                    ? 'bg-white text-black border-transparent'
+                    : 'bg-white/5 border-white/15 text-white/80 hover:bg-white/10'
+                }`}
+                title="Toggle AI Tracking Mesh"
+                aria-label="Toggle AI Tracking Mesh"
+              >
+                <ScanFace size={16} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowFitPanel((v) => !v)}
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition-all cursor-pointer ${
+                  showFitPanel
+                    ? 'bg-white text-black border-transparent'
+                    : 'bg-white/5 border-white/15 text-white/80 hover:bg-white/10'
+                }`}
+                title="Calibrate Fit & Scale"
+                aria-label="Calibrate Fit & Scale"
+              >
+                <SlidersHorizontal size={15} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                className="relative flex items-center gap-1.5 h-9 px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white transition-all cursor-pointer"
+                aria-label="Open Atelier Bag"
+              >
+                <ShoppingBag size={15} />
+                <span className="hidden sm:inline">Bag</span>
+                {totalBagCount > 0 && (
+                  <span
+                    className="min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-black flex items-center justify-center"
+                    style={{ background: activeAccent }}
+                  >
+                    {totalBagCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </header>
+
+          {/* Smart Mirror Stage */}
+          <div
+            ref={mirrorStageRef}
+            className="mirror-stage"
+            onPointerMove={(e) => {
+              if (isDraggingSplit.current) updateSplitFromPointer(e.clientX);
+            }}
+            onPointerUp={() => {
+              isDraggingSplit.current = false;
+            }}
+            onPointerLeave={() => {
+              isDraggingSplit.current = false;
+            }}
+          >
+            {/* Camera or Photo Feed */}
+            {sourceMode === 'camera' ? (
+              cameraError ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-[#070a12] z-10">
+                  <div className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mb-4 text-white/70">
+                    <Video size={24} />
+                  </div>
+                  <h2 className="text-base font-bold text-white mb-1">Camera Access Needed</h2>
+                  <p className="text-xs text-white/50 max-w-xs leading-relaxed mb-5">
+                    {cameraError} You can allow webcam access in your browser or upload any portrait or full-body photo to test AR try-on instantly.
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-4 py-2.5 rounded-xl bg-white text-black text-xs font-bold flex items-center gap-2 hover:bg-white/90 cursor-pointer"
+                    >
+                      <Upload size={14} /> Upload Photo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCameraError(null)}
+                      className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-white text-xs font-semibold hover:bg-white/15 cursor-pointer"
+                    >
+                      Retry Camera
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <Webcam
+                  ref={webcamRef}
+                  audio={false}
+                  mirrored={true}
+                  playsInline
+                  onUserMediaError={(err) =>
+                    setCameraError(
+                      typeof err === 'string' ? err : err?.message || 'Unable to access webcam.'
+                    )
+                  }
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              )
+            ) : (
+              uploadedPhotoUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={uploadedPhotoUrl}
+                  alt="Uploaded model"
+                  onLoad={(e) => {
+                    photoImgRef.current = e.currentTarget;
+                    processUploadedPhoto(e.currentTarget);
+                  }}
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              )
+            )}
+
+            {/* AR Overlay Canvas */}
+            <canvas
+              ref={canvasRef}
+              className="absolute inset-0 w-full h-full object-cover z-10 pointer-events-none"
+              style={
+                showBefore
+                  ? { clipPath: `inset(0 0 0 ${splitPercent}%)` }
+                  : undefined
+              }
+            />
+
+            {/* Interactive Before/After Split Curtain */}
+            {showBefore && (
+              <div
+                className="absolute inset-y-0 z-30 flex items-center cursor-ew-resize select-none"
+                style={{ left: `${splitPercent}%`, transform: 'translateX(-50%)' }}
+                onPointerDown={(e) => {
+                  isDraggingSplit.current = true;
+                  updateSplitFromPointer(e.clientX);
+                }}
+              >
+                <div className="w-0.5 h-full bg-white/75 shadow-[0_0_12px_rgba(255,255,255,0.8)]" />
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-9 h-9 rounded-full bg-white text-black shadow-xl flex items-center justify-center border-2 border-black/20">
+                  <SplitSquareHorizontal size={15} />
+                </div>
+                <span className="absolute top-14 right-3 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-bold text-white/80 whitespace-nowrap">
+                  ORIGINAL
+                </span>
+                <span
+                  className="absolute top-14 left-3 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-bold whitespace-nowrap"
+                  style={{ color: activeAccent }}
+                >
+                  AURA AR
+                </span>
+              </div>
+            )}
+
+            {/* Architectural Mirror Frame */}
+            <div className="absolute inset-0 z-20 pointer-events-none">
+              <MirrorFrame accent={activeAccent} isLoaded={isLoaded} isTracking={isTracking} />
+            </div>
+
+            {/* Active Wearing Layer Chips */}
+            {equippedList.length > 0 && (
+              <div className="absolute top-12 left-4 z-30 flex flex-wrap gap-1.5 max-w-[75%]">
+                {equippedList.map(({ type, item, clear }) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-black/60 backdrop-blur-xl border border-white/15 text-[11px] text-white shadow-lg"
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full flex-shrink-0"
+                      style={{ background: getItemColors(item).accent }}
+                    />
+                    <span className="text-white/50 font-medium">{type}:</span>
+                    <span className="font-semibold truncate max-w-[100px]">{item.name}</span>
+                    <button
+                      type="button"
+                      onClick={clear}
+                      className="w-4 h-4 rounded-full hover:bg-white/20 flex items-center justify-center text-white/60 hover:text-white cursor-pointer"
+                      aria-label={`Remove ${item.name}`}
+                    >
+                      <X size={10} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Fit Calibration Popover */}
+            {showFitPanel && (
+              <div className="absolute top-14 right-4 z-40 w-64 rounded-2xl bg-[#080c15]/92 backdrop-blur-2xl border border-white/15 p-3.5 shadow-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">
+                    {activeTab === 'eyewear' ? 'Eyewear Fit Calibration' : 'Garment Fit Calibration'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFit({ scale: 1, offsetY: 0 })}
+                    className="text-[10px] text-white/55 hover:text-white flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw size={10} /> Reset
+                  </button>
+                </div>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-white/65">
+                    <span>Scale</span>
+                    <span className="font-mono text-white">{Math.round(currentFit.scale * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.25}
+                    step={0.01}
+                    value={currentFit.scale}
+                    onChange={(e) =>
+                      setCurrentFit((prev) => ({ ...prev, scale: parseFloat(e.target.value) }))
+                    }
+                    className="w-full accent-white cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-white/65">
+                    <span>Vertical Offset</span>
+                    <span className="font-mono text-white">{currentFit.offsetY}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-30}
+                    max={30}
+                    step={1}
+                    value={currentFit.offsetY}
+                    onChange={(e) =>
+                      setCurrentFit((prev) => ({ ...prev, offsetY: parseInt(e.target.value, 10) }))
+                    }
+                    className="w-full accent-white cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Lookbook Snapshot Strip & Lightbox */}
+            <CapturePreview
+              snapshots={snapshots}
+              onDelete={(id) => setSnapshots((prev) => prev.filter((s) => s.id !== id))}
+              accent={activeAccent}
+            />
+
+            {/* Guidance Pill */}
+            {isLoaded && !showBefore && (
+              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none hidden sm:block">
+                <span className="px-3 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/10 text-[10px] font-medium text-white/65 whitespace-nowrap">
+                  {activeTab === 'eyewear'
+                    ? 'Look directly at the lens for precision eyewear mapping'
+                    : 'Step back so shoulders & hips are visible for full drape'}
+                </span>
+              </div>
+            )}
+
+            {/* Mirror Bottom Action Dock (Shutter, Timer, Compare) */}
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3 py-2 rounded-full bg-black/65 backdrop-blur-2xl border border-white/15 shadow-2xl">
+              <button
+                type="button"
+                onClick={() => setShowBefore((v) => !v)}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                  showBefore
+                    ? 'bg-white text-black'
+                    : 'bg-white/5 text-white/80 hover:bg-white/15'
+                }`}
+                title="Before / After Split Comparison"
+              >
+                <SplitSquareHorizontal size={14} />
+                <span className="hidden sm:inline">Compare</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={captureSnapshot}
+                disabled={!isLoaded}
+                className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-extrabold text-black shadow-lg transition-all hover:brightness-110 active:scale-95 disabled:opacity-40 cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, #ffffff, ${activeAccent})`,
+                  boxShadow: `0 0 24px ${activeAccent}55`,
+                }}
+              >
+                <Camera size={15} />
+                Capture Look
+              </button>
+
+              <button
+                type="button"
+                onClick={startTimerCapture}
+                disabled={!isLoaded || countdown !== null}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/5 hover:bg-white/15 text-xs font-bold text-white/80 transition-all disabled:opacity-40 cursor-pointer"
+                title="3-Second Self-Timer"
+              >
+                <Timer size={14} />
+                <span>3s</span>
+              </button>
             </div>
           </div>
-          <div className="leading-none">
-            <p className="text-base font-black tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-fuchsia-300 to-cyan-300">Aura Try-On</p>
-            <p className="text-[9px] text-white/50 uppercase tracking-widest">AI Fitting Room</p>
-          </div>
-        </div>
+        </main>
 
-        {/* Right controls */}
-        <div className="flex items-center gap-2">
-          {/* AI status pill */}
-          <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full backdrop-blur-xl border text-[11px] font-bold ${isLoaded ? 'bg-black/40 border-emerald-400/30 text-emerald-400' : 'bg-black/40 border-amber-400/30 text-amber-300'}`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${isLoaded ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400 animate-bounce'}`} />
-            {isLoaded ? 'AI Ready' : loadingStatus}
-          </div>
-          {/* Snapshot */}
-          <button id="snapshot-btn" onClick={handleSnapshot} disabled={!isLoaded}
-            className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-xl border border-white/20 flex items-center justify-center hover:bg-white/20 active:scale-90 transition-all disabled:opacity-40">
-            <Camera size={16} className="text-white" />
+        {/* ── RIGHT PANEL: ATELIER WARDROBE & INSPECTOR ────────────────── */}
+        <aside className={`atelier-dock ${mobileSheetExpanded ? 'atelier-dock--open' : ''}`}>
+          {/* Mobile Collapse Handle */}
+          <button
+            type="button"
+            onClick={() => setMobileSheetExpanded((v) => !v)}
+            className="lg:hidden w-full flex items-center justify-between px-4 py-2.5 border-b border-white/10 text-xs font-bold text-white/80"
+          >
+            <span className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full" style={{ background: activeAccent }} />
+              Atelier Wardrobe · {inspectedItem.name} (${inspectedItem.price})
+            </span>
+            {mobileSheetExpanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
           </button>
-          {/* Before/After Toggle */}
-          <button onClick={() => setShowBefore(!showBefore)}
-            className={`w-9 h-9 rounded-full backdrop-blur-xl border flex items-center justify-center transition-all active:scale-90 ${showBefore ? 'bg-white text-black border-transparent' : 'bg-black/40 border-white/20 text-white'}`}>
-            <span className="text-[9px] font-black">{showBefore ? 'AFTER' : 'B/A'}</span>
-          </button>
-        </div>
-      </div>
 
-      {/* ── CATEGORY PILLS ── */}
-      <div className="absolute top-[72px] inset-x-0 z-30 flex justify-center gap-2 px-4">
-        {([
-          { t: 'eyewear' as Tab, label: 'Eyewear', icon: <Glasses size={13} /> },
-          { t: 'tops' as Tab, label: 'Top Body', icon: <Shirt size={13} /> },
-          { t: 'bottoms' as Tab, label: 'Bottoms', icon: <PersonStanding size={13} /> },
-        ]).map(({ t, label, icon }) => (
-          <button key={t} id={`tab-${t}`} onClick={() => setActiveTab(t)}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold backdrop-blur-xl border transition-all active:scale-95 ${activeTab === t
-              ? 'bg-white text-black border-transparent shadow-lg scale-[1.03]'
-              : 'bg-black/30 border-white/20 text-white hover:bg-white/10'
-              }`}>
-            {icon}{label}
-          </button>
-        ))}
-      </div>
+          <div className="atelier-dock-inner">
+            {/* Category Tabs */}
+            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-white/[0.04] border border-white/[0.08]">
+              {CATEGORIES.map((cat) => {
+                const active = activeTab === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    id={`tab-${cat.id}`}
+                    onClick={() => {
+                      setActiveTab(cat.id);
+                      setActiveTag('All');
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-white text-black shadow-md'
+                        : 'text-white/60 hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    {cat.icon}
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-      {/* ── HINT ── */}
-      {isLoaded && (
-        <div className="absolute top-[120px] inset-x-0 z-30 flex justify-center pointer-events-none">
-          <span className="px-3 py-1 rounded-full text-[10px] font-medium bg-black/30 backdrop-blur-md border border-white/10 text-white/50">
-            {activeTab === 'eyewear' ? '👓 Look straight at the camera' : activeTab === 'tops' ? '🧍 Step back — show your upper body' : '🧍 Step back — show your full body'}
-          </span>
-        </div>
-      )}
+            {/* Search & Tag Pills */}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Search ${activeTab}...`}
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-white/30"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
+                    aria-label="Clear search"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
 
-      {/* ── BOTTOM PANEL ── */}
-      <div className="absolute bottom-0 inset-x-0 z-30 px-4 pb-6 pt-2 flex flex-col gap-3">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {availableTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setActiveTag(tag)}
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap border transition-all cursor-pointer ${
+                      activeTag === tag
+                        ? 'bg-white/15 border-white/40 text-white'
+                        : 'bg-transparent border-white/10 text-white/45 hover:text-white/80'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        {/* Item strip */}
-        <div ref={stripRef} className="flex gap-3 overflow-x-auto pb-1"
-          style={{ scrollbarWidth: 'none', scrollSnapType: 'x mandatory' }}>
-          {catalog.map((item: CatalogItem) => {
-            const isSel = item.id === selId;
-            return (
-              <button key={item.id} onClick={() => setSelected(item)}
-                style={{ scrollSnapAlign: 'start' }}
-                className={`flex-shrink-0 w-[72px] flex flex-col items-center gap-1 group transition-all active:scale-90 ${isSel ? 'scale-105' : ''}`}>
-                {/* Thumbnail circle */}
-                <div className={`relative w-[60px] h-[60px] rounded-2xl flex items-center justify-center border-2 backdrop-blur-xl transition-all ${isSel ? 'border-white bg-white/20 shadow-[0_0_20px_rgba(255,255,255,0.3)]' : 'border-white/25 bg-black/40 hover:border-white/60'
-                  }`} style={isSel ? { boxShadow: `0 0 20px ${item.accent}66` } : {}}>
-                  <div className="absolute inset-0 rounded-2xl" style={{ background: `radial-gradient(circle,${item.accent}33 0%,transparent 70%)` }} />
-                  <div className="relative z-10">
-                    {activeTab === 'eyewear'
-                      ? <Glasses size={26} strokeWidth={1.5} style={{ color: item.accent }} />
-                      : activeTab === 'tops'
-                        ? <Shirt size={26} strokeWidth={1.5} style={{ color: item.accent }} />
-                        : <PersonStanding size={26} strokeWidth={1.5} style={{ color: item.accent }} />}
-                  </div>
-                  {isSel && (
-                    <div className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-white flex items-center justify-center">
-                      <Check size={9} className="text-black" strokeWidth={3} />
-                    </div>
-                  )}
+            {/* Catalog Grid */}
+            <div className="grid grid-cols-2 gap-2.5 max-h-[250px] lg:max-h-[290px] overflow-y-auto pr-1 custom-scroll">
+              {filteredItems.length === 0 ? (
+                <div className="col-span-2 py-8 text-center text-xs text-white/45">
+                  No pieces match your filter.
                 </div>
-                {/* Label */}
-                <span className={`text-[9px] font-semibold text-center leading-tight truncate w-full ${isSel ? 'text-white' : 'text-white/50'}`}>
-                  {item.name}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+              ) : (
+                filteredItems.map((item) => {
+                  const colors = getItemColors(item);
+                  return (
+                    <ItemCard
+                      key={item.id}
+                      item={item}
+                      isSelected={inspectedItem.id === item.id}
+                      isEquipped={isItemEquipped(item)}
+                      primaryColor={colors.primary}
+                      accentColor={colors.accent}
+                      onClick={() => equipItem(item)}
+                    />
+                  );
+                })
+              )}
+            </div>
 
-        {/* Product info card */}
-        <div className="rounded-3xl bg-black/50 backdrop-blur-2xl border border-white/12 p-4 flex flex-col gap-3"
-          style={{ boxShadow: `0 8px 40px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08)` }}>
-          {/* Top row: name + price */}
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 mb-0.5">
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ color: accentColor, background: accentColor + '22' }}>
-                  {selected.tag}
-                </span>
-                <div className="flex items-center gap-0.5 text-amber-400 text-[10px]">
-                  <Star size={9} fill="#f59e0b" /> 4.9
+            {/* Selected Piece Inspector */}
+            <div className="product-card">
+              <div className="product-card-top">
+                <div className="product-meta min-w-0">
+                  <div className="product-badges">
+                    <span
+                      className="product-tag"
+                      style={{ color: activeAccent, background: activeAccent + '22' }}
+                    >
+                      {inspectedItem.tag}
+                    </span>
+                    <span className="product-rating">
+                      <Star size={10} fill="#fbbf24" /> {inspectedItem.rating ?? 4.9}
+                    </span>
+                  </div>
+                  <h2 className="product-name truncate">{inspectedItem.name}</h2>
+                  <p className="product-sub">
+                    {inspectedColors.name} · Complimentary Delivery
+                  </p>
+                </div>
+
+                <div className="product-price-wrap">
+                  <div className="product-price">${inspectedItem.price}</div>
+                  <div className="product-price-old">
+                    ${Math.round(inspectedItem.price * 1.25)}
+                  </div>
                 </div>
               </div>
-              <h2 className="text-lg font-black text-white leading-tight">{selected.name}</h2>
-              <p className="text-white/40 text-xs mt-0.5">
-                {activeTab === 'eyewear' ? 'Eyewear' : activeTab === 'tops' ? 'Top Wear' : 'Bottom Wear'} · Free Delivery
-              </p>
-            </div>
-            <div className="text-right flex-shrink-0">
-              <p className="text-2xl font-black text-white">${selected.price}</p>
-              <p className="text-white/30 text-[10px] line-through">${Math.round(selected.price * 1.3)}</p>
-            </div>
-          </div>
 
-          {/* Color dot row */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-white/40 font-medium">Color</span>
-            {[accentColor, accentColor + 'aa', '#ffffff33', '#ffffff15'].map((c, i) => (
-              <div key={i} className={`w-5 h-5 rounded-full border-2 ${i === 0 ? 'border-white scale-110' : 'border-transparent'}`} style={{ background: c }} />
-            ))}
-          </div>
+              {inspectedItem.description && (
+                <p className="product-desc">{inspectedItem.description}</p>
+              )}
 
-          {/* Buttons */}
-          <div className="flex gap-3">
-            <button className="flex-1 py-3 rounded-xl flex items-center justify-center gap-2 text-sm font-bold bg-white text-black hover:bg-gray-100 active:scale-95 transition-all shadow-lg">
-              <Glasses size={15} /> Try On
-            </button>
-            <button className="flex-1 py-3 rounded-xl flex items-center justify-center gap-2 text-sm font-bold active:scale-95 transition-all"
-              style={{ background: `linear-gradient(135deg, ${accentColor}, ${accentColor}99)`, boxShadow: `0 4px 20px ${accentColor}44` }}>
-              <ShoppingBag size={15} className="text-black/70" /> Shop Now
-            </button>
+              {/* Interactive Color Swatches + Size Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                {inspectedItem.variants && inspectedItem.variants.length > 0 && (
+                  <div className="color-row">
+                    <span className="color-label">Finish</span>
+                    <div className="flex items-center gap-1.5">
+                      {inspectedItem.variants.map((variant) => {
+                        const active = inspectedColors.name === variant.name;
+                        return (
+                          <button
+                            key={variant.name}
+                            type="button"
+                            title={variant.name}
+                            onClick={() => {
+                              setVariantMap((prev) => ({ ...prev, [inspectedItem.id]: variant }));
+                              if (!isItemEquipped(inspectedItem)) equipItem(inspectedItem);
+                            }}
+                            className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
+                              active ? 'border-white scale-115' : 'border-white/20 hover:scale-105'
+                            }`}
+                            style={{
+                              background: `linear-gradient(135deg, ${variant.primary}, ${variant.accent})`,
+                            }}
+                            aria-label={`Select ${variant.name}`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1">
+                  {sizeOptions.map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setSizeMap((prev) => ({ ...prev, [inspectedItem.id]: sz }))}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${
+                        currentSize === sz
+                          ? 'bg-white text-black border-white'
+                          : 'bg-white/[0.04] text-white/60 border-white/10 hover:text-white'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Primary Actions */}
+              <div className="product-actions">
+                <button
+                  type="button"
+                  onClick={toggleEquipInspected}
+                  className="btn-primary"
+                >
+                  {isItemEquipped(inspectedItem) ? (
+                    <>
+                      <Check size={15} strokeWidth={2.5} /> Wearing
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={15} /> Try On
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddToBag(inspectedItem)}
+                  className="btn-accent"
+                  style={{
+                    background: `linear-gradient(135deg, ${activeAccent}, #ffffff)`,
+                    boxShadow: `0 4px 20px ${activeAccent}40`,
+                  }}
+                >
+                  <ShoppingBag size={15} /> Add to Bag
+                </button>
+              </div>
+            </div>
+
+            {/* Stylist Recommendations */}
+            <RecommendPanel item={inspectedItem} onSelect={equipItem} />
           </div>
-        </div>
+        </aside>
       </div>
+
+      {/* Slide-over Shopping Bag Drawer */}
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        entries={cart}
+        onUpdateQty={(key, delta) =>
+          setCart((prev) =>
+            prev
+              .map((e) => (e.key === key ? { ...e, quantity: e.quantity + delta } : e))
+              .filter((e) => e.quantity > 0)
+          )
+        }
+        onRemove={(key) => setCart((prev) => prev.filter((e) => e.key !== key))}
+        onClear={() => setCart([])}
+        accent={activeAccent}
+      />
     </div>
   );
 }

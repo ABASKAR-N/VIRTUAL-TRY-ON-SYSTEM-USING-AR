@@ -1,342 +1,470 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// AR Renderer — All canvas drawing functions for the Virtual Try-On system
+// AR Renderer — Canvas drawing functions for the Virtual Try-On system
 // ─────────────────────────────────────────────────────────────────────────────
 
-type P = { x: number; y: number };
+export type Point2D = { x: number; y: number };
+
+export interface FitAdjustments {
+  scale: number;   // 0.8 .. 1.25 (default 1)
+  offsetY: number; // -30 .. 30 px (default 0)
+}
+
+// Deterministic pseudo-random helper so fabric grain & creases don't flicker at 60fps
+function seeded(i: number): number {
+  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
 
 // ── Glasses ────────────────────────────────────────────────────────────────
 export function drawGlasses(
   ctx: CanvasRenderingContext2D,
-  lm: P[],
+  lm: Point2D[],
   shape: string,
   frameColor: string,
   lensColor: string,
   accent: string,
-  video?: HTMLVideoElement
+  video?: HTMLVideoElement | HTMLImageElement,
+  fit: FitAdjustments = { scale: 1, offsetY: 0 },
+  mirrored = true
 ) {
-  // --- Hyper-Realistic AR Glasses Rendering (Library Version) ---
-  const loOuter = lm[33], loInner = lm[133], roInner = lm[362], roOuter = lm[263], noseBridge = lm[168];
+  const loOuter = lm[33];
+  const loInner = lm[133];
+  const roInner = lm[362];
+  const roOuter = lm[263];
+  const noseBridge = lm[168];
+  const lEar = lm[234];
+  const rEar = lm[454];
+  const lBrow = lm[70];
+  const rBrow = lm[300];
   if (!loOuter || !loInner || !roInner || !roOuter || !noseBridge) return;
 
-  const lCx = (loOuter.x + loInner.x) / 2, lCy = (loOuter.y + loInner.y) / 2;
-  const rCx = (roInner.x + roOuter.x) / 2, rCy = (roInner.y + roOuter.y) / 2;
-  const lensW = Math.hypot(loOuter.x - loInner.x, loOuter.y - loInner.y) * 1.7;
-  const lensH = lensW * (shape === 'shield' || shape === 'oversized' ? 0.58 : 0.68);
+  const lCx = (loOuter.x + loInner.x) / 2;
+  const lCy = (loOuter.y + loInner.y) / 2 + fit.offsetY;
+  const rCx = (roInner.x + roOuter.x) / 2;
+  const rCy = (roInner.y + roOuter.y) / 2 + fit.offsetY;
+  const faceW = Math.hypot(roOuter.x - loOuter.x, roOuter.y - loOuter.y);
+  const lensW = Math.hypot(loOuter.x - loInner.x, loOuter.y - loInner.y) * 1.75 * fit.scale;
+  const lensH =
+    lensW *
+    (shape === 'shield' || shape === 'oversized'
+      ? 0.56
+      : shape === 'round'
+      ? 0.72
+      : 0.65);
   const angle = Math.atan2(rCy - lCy, rCx - lCx);
+  const frameThick = Math.max(3.5, faceW * 0.028 * fit.scale);
 
   ctx.save();
 
-  // 1. CAST SHADOW ON FACE (Ambient Occlusion)
-  ctx.save();
-  ctx.filter = 'blur(16px)';
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = '#000';
-  const drawShadow = (cx: number, cy: number) => {
+  // 1. Cast Shadow on Face (multi-layer AO)
+  for (let s = 0; s < 2; s++) {
     ctx.save();
-    ctx.translate(cx, cy + 12);
-    ctx.rotate(angle);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, lensW / 1.7, lensH / 1.7, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.filter = s === 0 ? 'blur(18px)' : 'blur(6px)';
+    ctx.globalAlpha = s === 0 ? 0.28 : 0.14;
+    ctx.fillStyle = '#000';
+    [
+      { cx: lCx, cy: lCy },
+      { cx: rCx, cy: rCy },
+    ].forEach(({ cx, cy }) => {
+      ctx.save();
+      ctx.translate(cx, cy + (s === 0 ? 12 : 5));
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        0,
+        lensW / (s === 0 ? 1.6 : 1.9),
+        lensH / (s === 0 ? 1.6 : 2.2),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.restore();
+    });
     ctx.restore();
-  };
-  drawShadow(lCx, lCy);
-  drawShadow(rCx, rCy);
-  ctx.restore();
+  }
 
-  const lens = (cx: number, cy: number) => {
+  const defineLensPath = (w: number, h: number) => {
+    ctx.beginPath();
+    switch (shape) {
+      case 'round':
+        ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+        break;
+      case 'cateye':
+        ctx.moveTo(-w / 2, h / 4);
+        ctx.bezierCurveTo(-w / 2, -h / 1.8, -w * 0.1, -h / 2, w / 2, -h / 1.1);
+        ctx.quadraticCurveTo(w / 2.2, h / 3, 0, h / 2.5);
+        ctx.quadraticCurveTo(-w / 4, h / 2, -w / 2, h / 4);
+        break;
+      case 'aviator':
+        ctx.moveTo(-w * 0.44, -h * 0.42);
+        ctx.quadraticCurveTo(-w * 0.1, -h / 2, w * 0.44, -h * 0.42);
+        ctx.quadraticCurveTo(w / 2, -h * 0.1, w * 0.38, h * 0.35);
+        ctx.quadraticCurveTo(w * 0.15, h / 2, -w * 0.1, h * 0.42);
+        ctx.quadraticCurveTo(-w * 0.35, h * 0.38, -w * 0.44, -h * 0.42);
+        break;
+      case 'shield':
+        ctx.roundRect(-w / 2, -h / 2, w, h, [4, 4, h / 2.5, h / 2.5]);
+        break;
+      case 'hex':
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3 - Math.PI / 6;
+          const px = (Math.cos(a) * w) / 2;
+          const py = (Math.sin(a) * h) / 2;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        break;
+      case 'rimless':
+        ctx.ellipse(0, 0, w / 2, h / 2.2, 0, 0, Math.PI * 2);
+        break;
+      case 'oversized':
+        ctx.roundRect(-w / 2, -h / 2, w, h, w * 0.12);
+        break;
+      default:
+        ctx.roundRect(-w / 2, -h / 2, w, h, w * 0.08);
+    }
+    ctx.closePath();
+  };
+
+  const drawLens = (cx: number, cy: number) => {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
 
-    const definePath = () => {
-      ctx.beginPath();
-      switch (shape) {
-        case 'round': ctx.ellipse(0, 0, lensW / 2, lensH / 2, 0, 0, Math.PI * 2); break;
-        case 'cateye':
-          ctx.moveTo(-lensW / 2, lensH / 4);
-          ctx.bezierCurveTo(-lensW / 2, -lensH / 2, 0, -lensH / 2, lensW / 2, -lensH / 1.2);
-          ctx.lineTo(lensW / 2, lensH / 4);
-          ctx.quadraticCurveTo(0, lensH / 1.4, -lensW / 2, lensH / 4);
-          break;
-        case 'aviator':
-          ctx.moveTo(-lensW * 0.42, -lensH / 2);
-          ctx.lineTo(lensW * 0.42, -lensH / 2);
-          ctx.quadraticCurveTo(lensW / 2, 0, lensW * 0.22, lensH / 2);
-          ctx.quadraticCurveTo(0, lensH / 1.5, -lensW * 0.32, lensH / 2);
-          ctx.quadraticCurveTo(-lensW / 2, 0, -lensW * 0.42, -lensH / 2);
-          break;
-        case 'shield': ctx.roundRect(-lensW / 2, -lensH / 2, lensW, lensH, [2, 2, lensH / 2, lensH / 2]); break;
-        case 'hex':
-          for (let i = 0; i < 6; i++) {
-            const a = (i * Math.PI) / 3;
-            if (i === 0) ctx.moveTo(Math.cos(a) * lensW / 2, Math.sin(a) * lensH / 2);
-            else ctx.lineTo(Math.cos(a) * lensW / 2, Math.sin(a) * lensH / 2);
-          }
-          break;
-        case 'rimless': ctx.ellipse(0, 0, lensW / 2, lensH / 2.3, 0, 0, Math.PI * 2); break;
-        case 'oversized': ctx.roundRect(-lensW / 2, -lensH / 2, lensW, lensH, 15); break;
-        default: ctx.roundRect(-lensW / 2, -lensH / 2, lensW, lensH, 12);
-      }
-      ctx.closePath();
-    };
-
-    // 2. GLASS MAGNIFICATION (Refraction)
+    // A. Refraction (magnified source behind lens)
     if (video) {
-      ctx.save();
-      definePath();
-      ctx.clip();
-      const zoom = 1.05;
-      const vw = video.videoWidth, vh = video.videoHeight;
-      const cw = ctx.canvas.width, ch = ctx.canvas.height;
-      const normCx = cx / cw, normCy = cy / ch;
-      const sw = (lensW / cw) * vw / zoom, sh = (lensH / ch) * vh / zoom;
-      const sx = (1 - normCx) * vw - sw / 2, sy = normCy * vh - sh / 2;
-      ctx.save();
-      ctx.scale(-1, 1); 
-      ctx.drawImage(video, sx, sy, sw, sh, -lensW / 2, -lensH / 2, lensW, lensH);
-      ctx.restore();
-      ctx.restore();
+      const vw = video instanceof HTMLVideoElement ? video.videoWidth : video.naturalWidth;
+      const vh = video instanceof HTMLVideoElement ? video.videoHeight : video.naturalHeight;
+      if (vw > 0 && vh > 0) {
+        ctx.save();
+        defineLensPath(lensW, lensH);
+        ctx.clip();
+        const zoom = 1.06;
+        const cw = ctx.canvas.width;
+        const ch = ctx.canvas.height;
+        const normCx = cx / cw;
+        const normCy = cy / ch;
+        const sw = ((lensW / cw) * vw) / zoom;
+        const sh = ((lensH / ch) * vh) / zoom;
+        const sx = (mirrored ? 1 - normCx : normCx) * vw - sw / 2;
+        const sy = normCy * vh - sh / 2;
+        ctx.save();
+        if (mirrored) ctx.scale(-1, 1);
+        ctx.drawImage(video, sx, sy, sw, sh, -lensW / 2, -lensH / 2, lensW, lensH);
+        ctx.restore();
+
+        ctx.globalAlpha = 0.08;
+        const dg = ctx.createRadialGradient(0, 0, 0, 0, 0, lensW / 2);
+        dg.addColorStop(0, 'transparent');
+        dg.addColorStop(0.7, 'transparent');
+        dg.addColorStop(1, lensColor);
+        ctx.fillStyle = dg;
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    // 3. LENS MATERIAL
-    definePath();
-    const glassGrad = ctx.createRadialGradient(0, 0, lensW * 0.2, 0, 0, lensW * 0.6);
-    glassGrad.addColorStop(0, lensColor);
-    glassGrad.addColorStop(1, accent + '55');
-    ctx.globalAlpha = 0.75;
-    ctx.fillStyle = glassGrad;
+    // B. Polarized lens gradient
+    defineLensPath(lensW, lensH);
+    const lg = ctx.createLinearGradient(0, -lensH / 2, 0, lensH / 2);
+    lg.addColorStop(0, lensColor);
+    lg.addColorStop(0.35, accent + '44');
+    lg.addColorStop(0.65, lensColor);
+    lg.addColorStop(1, accent + '66');
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = lg;
     ctx.fill();
 
-    // 4. CHROMATIC ABERRATION
+    // C. Subtle chromatic edge
     ctx.save();
-    ctx.globalAlpha = 0.2;
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#ff3b30'; 
-    definePath();
+    ctx.globalAlpha = 0.12;
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#ff3b30';
+    defineLensPath(lensW + 2, lensH + 1);
     ctx.stroke();
-    ctx.translate(1.5, 0);
-    ctx.strokeStyle = '#007aff'; 
-    definePath();
+    ctx.translate(1.2, 0.5);
+    ctx.strokeStyle = '#007aff';
+    defineLensPath(lensW + 2, lensH + 1);
     ctx.stroke();
     ctx.restore();
 
-    // 5. ENVIRONMENTAL REFLECTION
+    // D. Environment reflection sweep
     ctx.save();
+    defineLensPath(lensW, lensH);
     ctx.clip();
-    const reflGrad = ctx.createLinearGradient(-lensW / 2, -lensH / 2, lensW / 2, lensH / 2);
-    reflGrad.addColorStop(0, 'rgba(255,255,255,0.45)');
-    reflGrad.addColorStop(0.1, 'rgba(255,255,255,0.1)');
-    reflGrad.addColorStop(0.4, 'transparent');
-    reflGrad.addColorStop(0.9, 'rgba(255,255,255,0.15)');
-    reflGrad.addColorStop(1, 'rgba(255,255,255,0.3)');
-    ctx.fillStyle = reflGrad;
+    const rg = ctx.createLinearGradient(-lensW * 0.6, -lensH * 0.6, lensW * 0.6, lensH * 0.6);
+    rg.addColorStop(0, 'rgba(255,255,255,0.48)');
+    rg.addColorStop(0.12, 'rgba(255,255,255,0.08)');
+    rg.addColorStop(0.45, 'transparent');
+    rg.addColorStop(0.85, 'rgba(255,255,255,0.12)');
+    rg.addColorStop(1, 'rgba(255,255,255,0.22)');
+    ctx.fillStyle = rg;
     ctx.fill();
-    ctx.globalAlpha = 0.65;
+
+    ctx.globalAlpha = 0.5;
     ctx.beginPath();
-    ctx.roundRect(-lensW/3.5, -lensH/2.5, lensW/7, lensH/4, 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.roundRect(-lensW * 0.28, -lensH * 0.38, lensW * 0.14, lensH * 0.28, 3);
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
     ctx.fill();
-    ctx.restore();
-
-    // 6. FRAME DEPTH
-    if (shape !== 'rimless') {
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = frameColor;
-      ctx.lineJoin = 'round';
-      definePath();
-      ctx.stroke();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-      definePath();
-      ctx.stroke();
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-      ctx.stroke();
-      ctx.save();
-      ctx.clip();
-      ctx.lineWidth = 14;
-      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-      ctx.beginPath();
-      ctx.moveTo(-lensW, -lensH / 1.8);
-      ctx.lineTo(lensW, -lensH / 1.8);
-      ctx.stroke();
-      ctx.restore();
-    } else {
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-      definePath();
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  lens(lCx, lCy);
-  lens(rCx, rCy);
-
-  // 7. NOSE PADS
-  const drawPad = (x: number, y: number, side: number) => {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle + (side * 0.4));
+    ctx.globalAlpha = 0.28;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 4, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(lensW * 0.18, -lensH * 0.15, lensW * 0.04, lensH * 0.06, 0.3, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.fill();
+    ctx.restore();
+
+    // E. 3D Frame Bevel
+    if (shape !== 'rimless') {
+      ctx.lineWidth = frameThick + 2;
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      defineLensPath(lensW, lensH);
+      ctx.stroke();
+
+      ctx.lineWidth = frameThick;
+      ctx.strokeStyle = frameColor;
+      defineLensPath(lensW, lensH);
+      ctx.stroke();
+
+      ctx.save();
+      defineLensPath(lensW, lensH);
+      ctx.clip();
+      ctx.lineWidth = frameThick * 2.4;
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath();
+      ctx.moveTo(-lensW, -lensH * 0.48);
+      ctx.lineTo(lensW, -lensH * 0.48);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath();
+      ctx.moveTo(-lensW, lensH * 0.42);
+      ctx.lineTo(lensW, lensH * 0.42);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      defineLensPath(lensW - frameThick, lensH - frameThick);
+      ctx.stroke();
+    } else {
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+      defineLensPath(lensW, lensH);
+      ctx.stroke();
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = frameColor;
+      ctx.beginPath();
+      ctx.moveTo(-lensW / 2.5, lensH / 3);
+      ctx.lineTo(lensW / 2.5, lensH / 3);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  };
+
+  drawLens(lCx, lCy);
+  drawLens(rCx, rCy);
+
+  // Nose Pads
+  const padW = Math.max(2.5, faceW * 0.017);
+  const padH = padW * 1.8;
+  const drawNosePad = (x: number, y: number, side: number) => {
+    ctx.save();
+    ctx.translate(x, y + fit.offsetY);
+    ctx.rotate(angle + side * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(0, -padH * 1.5);
+    ctx.lineTo(0, 0);
+    ctx.strokeStyle = 'rgba(180,180,180,0.6)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(0, 0, padW, padH, 0, 0, Math.PI * 2);
+    const pg = ctx.createRadialGradient(-padW * 0.3, -padH * 0.3, 0, 0, 0, padH);
+    pg.addColorStop(0, 'rgba(255,255,255,0.8)');
+    pg.addColorStop(0.5, 'rgba(200,200,200,0.5)');
+    pg.addColorStop(1, 'rgba(100,100,100,0.3)');
+    ctx.fillStyle = pg;
+    ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.2)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.8;
     ctx.stroke();
     ctx.restore();
   };
-  drawPad(noseBridge.x - 10, noseBridge.y + 10, -1);
-  drawPad(noseBridge.x + 10, noseBridge.y + 10, 1);
+  drawNosePad(noseBridge.x - faceW * 0.04, noseBridge.y + faceW * 0.04, -1);
+  drawNosePad(noseBridge.x + faceW * 0.04, noseBridge.y + faceW * 0.04, 1);
 
-  // 8. BRIDGE
-  ctx.beginPath();
-  ctx.moveTo(loInner.x, loInner.y);
-  ctx.quadraticCurveTo(noseBridge.x, noseBridge.y - 8, roInner.x, roInner.y);
-  ctx.strokeStyle = frameColor;
-  ctx.lineWidth = 3.8;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(noseBridge.x - 6, noseBridge.y - 9);
-  ctx.lineTo(noseBridge.x + 6, noseBridge.y - 9);
-  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  // 9. TEMPLE ARMS
+  // Bridge
   ctx.save();
-  ctx.globalAlpha = 0.95;
-  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(loInner.x, loInner.y + fit.offsetY);
+  const bMidY =
+    lBrow && rBrow
+      ? Math.min(noseBridge.y - 6, (lBrow.y + rBrow.y) / 2 + 8) + fit.offsetY
+      : noseBridge.y - 8 + fit.offsetY;
+  ctx.quadraticCurveTo(noseBridge.x, bMidY, roInner.x, roInner.y + fit.offsetY);
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = frameThick + 1.5;
+  ctx.stroke();
   ctx.strokeStyle = frameColor;
-  ctx.beginPath();
-  ctx.moveTo(loOuter.x, loOuter.y);
-  ctx.bezierCurveTo(loOuter.x - 50, loOuter.y - 15, loOuter.x - 70, loOuter.y + 30, loOuter.x - 90, loOuter.y + 50);
+  ctx.lineWidth = Math.max(1.5, frameThick - 0.5);
   ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(roOuter.x, roOuter.y);
-  ctx.bezierCurveTo(roOuter.x + 50, roOuter.y - 15, roOuter.x + 70, roOuter.y + 30, roOuter.x + 90, roOuter.y + 50);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
+  ctx.restore();
+
+  // Temple Arms
+  ctx.save();
+  const drawTemple = (from: Point2D, ear: Point2D | undefined, dir: number) => {
+    const fy = from.y + fit.offsetY;
+    const ex = ear ? ear.x : from.x + dir * faceW * 0.55;
+    const ey = (ear ? ear.y : from.y + faceW * 0.15) + fit.offsetY;
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    ctx.filter = 'blur(3px)';
+    ctx.beginPath();
+    ctx.moveTo(from.x, fy + 2);
+    ctx.bezierCurveTo(from.x + dir * 20, fy - 8, ex - dir * 15, ey - 10, ex, ey + 8);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = frameThick + 1;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.moveTo(from.x, fy);
+    ctx.bezierCurveTo(from.x + dir * 20, fy - 10, ex - dir * 15, ey - 12, ex, ey + 5);
+    ctx.strokeStyle = frameColor;
+    ctx.lineWidth = frameThick;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(from.x + dir * 5, fy - 2);
+    ctx.bezierCurveTo(from.x + dir * 25, fy - 12, ex - dir * 20, ey - 14, ex - dir * 5, ey + 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(ex, ey + 5);
+    ctx.quadraticCurveTo(ex + dir * 3, ey + 18, ex - dir * 4, ey + 25);
+    ctx.strokeStyle = frameColor;
+    ctx.lineWidth = frameThick * 0.7;
+    ctx.stroke();
+  };
+  drawTemple(loOuter, lEar, -1);
+  drawTemple(roOuter, rEar, 1);
   ctx.restore();
 
   ctx.restore();
 }
 
-
 // ── Top Wear ────────────────────────────────────────────────────────────────
 export function drawTopWear(
   ctx: CanvasRenderingContext2D,
-  ls: P, rs: P, lh: P, rh: P,
-  color: string, accent: string
+  lsRaw: Point2D,
+  rsRaw: Point2D,
+  lhRaw: Point2D,
+  rhRaw: Point2D,
+  color: string,
+  accent: string,
+  fit: FitAdjustments = { scale: 1, offsetY: 0 }
 ) {
+  const cx = (lsRaw.x + rsRaw.x) / 2;
+  const scalePoint = (p: Point2D, anchorY: number): Point2D => ({
+    x: cx + (p.x - cx) * fit.scale,
+    y: anchorY + (p.y - anchorY) * fit.scale + fit.offsetY,
+  });
+
+  const anchorY = (lsRaw.y + rsRaw.y) / 2;
+  const ls = scalePoint(lsRaw, anchorY);
+  const rs = scalePoint(rsRaw, anchorY);
+  const lh = scalePoint(lhRaw, anchorY);
+  const rh = scalePoint(rhRaw, anchorY);
+
   const topY = (ls.y + rs.y) / 2;
-  const cx = (ls.x + rs.x) / 2;
   const sw = Math.hypot(rs.x - ls.x, rs.y - ls.y);
-  const arm = sw * 0.58;
+  const arm = sw * 0.56;
   const hipY = (lh.y + rh.y) / 2;
-  const bodyH = hipY - topY;
+  const bodyH = Math.max(40, hipY - topY);
   const nw = sw * 0.18;
   const nd = bodyH * 0.18;
 
   ctx.save();
-  ctx.shadowBlur = 24;
-  ctx.shadowColor = 'rgba(0,0,0,0.7)';
+  ctx.shadowBlur = 32;
+  ctx.shadowColor = 'rgba(0,0,0,0.62)';
 
   const fabricGrad = ctx.createLinearGradient(ls.x - arm, 0, rs.x + arm, 0);
-  fabricGrad.addColorStop(0, 'rgba(0,0,0,0.5)');
-  fabricGrad.addColorStop(0.13, color);
-  fabricGrad.addColorStop(0.5, accent + 'cc');
-  fabricGrad.addColorStop(0.87, color);
-  fabricGrad.addColorStop(1, 'rgba(0,0,0,0.5)');
+  fabricGrad.addColorStop(0, 'rgba(0,0,0,0.45)');
+  fabricGrad.addColorStop(0.18, color);
+  fabricGrad.addColorStop(0.5, accent + 'd8');
+  fabricGrad.addColorStop(0.82, color);
+  fabricGrad.addColorStop(1, 'rgba(0,0,0,0.45)');
 
-  // Fabric texture lines
-  ctx.save();
-  ctx.globalAlpha = 0.1;
-  for (let i = 0; i < bodyH; i += 5) {
+  const definePath = () => {
     ctx.beginPath();
-    ctx.moveTo(ls.x - arm * 0.9, topY + i);
-    ctx.lineTo(rs.x + arm * 0.9, topY + i);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = '#fff';
-    ctx.stroke();
+    ctx.moveTo(cx + nw, topY);
+    ctx.lineTo(rs.x + arm * 0.13, topY - bodyH * 0.04);
+    ctx.lineTo(rs.x + arm, topY + bodyH * 0.02);
+    ctx.lineTo(rs.x + arm * 0.82, topY + bodyH * 0.33);
+    ctx.lineTo(rs.x * 0.92 + cx * 0.08, topY + bodyH * 0.36);
+    ctx.lineTo(rs.x * 0.55 + cx * 0.45, hipY);
+    ctx.lineTo(ls.x * 0.55 + cx * 0.45, hipY);
+    ctx.lineTo(ls.x * 0.92 + cx * 0.08, topY + bodyH * 0.36);
+    ctx.lineTo(ls.x - arm * 0.82, topY + bodyH * 0.33);
+    ctx.lineTo(ls.x - arm, topY + bodyH * 0.02);
+    ctx.lineTo(ls.x - arm * 0.13, topY - bodyH * 0.04);
+    ctx.lineTo(cx - nw, topY);
+    ctx.quadraticCurveTo(cx, topY + nd * 1.6, cx + nw, topY);
+    ctx.closePath();
+  };
+
+  // 1. Edge AO Shadow
+  ctx.save();
+  ctx.globalAlpha = 0.28;
+  ctx.filter = 'blur(10px)';
+  definePath();
+  ctx.fillStyle = '#000';
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Main Fabric
+  definePath();
+  ctx.fillStyle = fabricGrad;
+  ctx.globalAlpha = 0.95;
+  ctx.fill();
+
+  // 3. Deterministic Fabric Grain & Seam Detail
+  ctx.save();
+  definePath();
+  ctx.clip();
+  ctx.globalAlpha = 0.05;
+  const minX = ls.x - arm;
+  const spanW = sw + arm * 2;
+  for (let i = 0; i < 280; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#fff' : '#000';
+    ctx.fillRect(minX + seeded(i) * spanW, topY + seeded(i + 500) * bodyH, 1.3, 1.3);
   }
   ctx.restore();
 
-  // Soft edge feathering
-  ctx.save();
-  ctx.globalAlpha = 0.22;
-  ctx.filter = 'blur(6px)';
-  ctx.beginPath();
-  ctx.moveTo(cx + nw * 1.08, topY - 2);
-  ctx.lineTo(rs.x + arm * 0.13, topY - bodyH * 0.06);
-  ctx.lineTo(rs.x + arm * 1.05, topY + bodyH * 0.04);
-  ctx.lineTo(rs.x + arm * 0.85, topY + bodyH * 0.34);
-  ctx.lineTo(rs.x * 0.92 + cx * 0.08, topY + bodyH * 0.37);
-  ctx.lineTo(rs.x * 0.55 + cx * 0.45, hipY + 2);
-  ctx.lineTo(ls.x * 0.55 + cx * 0.45, hipY + 2);
-  ctx.lineTo(ls.x * 0.92 + cx * 0.08, topY + bodyH * 0.37);
-  ctx.lineTo(ls.x - arm * 0.85, topY + bodyH * 0.34);
-  ctx.lineTo(ls.x - arm * 1.05, topY + bodyH * 0.04);
-  ctx.lineTo(ls.x - arm * 0.13, topY - bodyH * 0.06);
-  ctx.lineTo(cx - nw * 1.08, topY - 2);
-  ctx.quadraticCurveTo(cx, topY + nd * 1.7, cx + nw * 1.08, topY - 2);
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.restore();
-
-  // Main garment body
-  ctx.beginPath();
-  ctx.moveTo(cx + nw, topY);
-  ctx.lineTo(rs.x + arm * 0.12, topY - bodyH * 0.04);
-  ctx.lineTo(rs.x + arm, topY + bodyH * 0.02);
-  ctx.lineTo(rs.x + arm * 0.8, topY + bodyH * 0.32);
-  ctx.lineTo(rs.x * 0.92 + cx * 0.08, topY + bodyH * 0.35);
-  ctx.lineTo(rs.x * 0.55 + cx * 0.45, hipY);
-  ctx.lineTo(ls.x * 0.55 + cx * 0.45, hipY);
-  ctx.lineTo(ls.x * 0.92 + cx * 0.08, topY + bodyH * 0.35);
-  ctx.lineTo(ls.x - arm * 0.8, topY + bodyH * 0.32);
-  ctx.lineTo(ls.x - arm, topY + bodyH * 0.02);
-  ctx.lineTo(ls.x - arm * 0.12, topY - bodyH * 0.04);
-  ctx.lineTo(cx - nw, topY);
-  ctx.quadraticCurveTo(cx, topY + nd * 1.5, cx + nw, topY);
-  ctx.closePath();
-
-  ctx.fillStyle = fabricGrad;
-  ctx.globalAlpha = 0.96;
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = 1.7;
-  ctx.stroke();
-
-  // Collar/neck detail
+  // Collar contour
   ctx.beginPath();
   ctx.moveTo(cx - nw, topY);
-  ctx.quadraticCurveTo(cx, topY + nd * 1.8, cx + nw, topY);
-  ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+  ctx.quadraticCurveTo(cx, topY + nd * 1.75, cx + nw, topY);
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  // Seam line (center front placket)
-  ctx.beginPath();
-  ctx.moveTo(cx, topY + nd);
-  ctx.lineTo(cx, hipY);
-  ctx.strokeStyle = 'rgba(0,0,0,0.2)';
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([4, 6]);
+  // Outer trim
+  definePath();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Light highlight
-  ctx.save();
-  ctx.globalAlpha = 0.12;
-  ctx.beginPath();
-  ctx.ellipse(cx - nw * 0.7, topY + nd * 0.7, arm * 0.7, nd * 1.2, -0.2, 0, Math.PI * 2);
-  ctx.fillStyle = '#fff';
-  ctx.fill();
-  ctx.restore();
 
   ctx.restore();
 }
@@ -344,158 +472,348 @@ export function drawTopWear(
 // ── Bottom Wear ─────────────────────────────────────────────────────────────
 export function drawBottomWear(
   ctx: CanvasRenderingContext2D,
-  lh: P, rh: P, lk: P, rk: P, la: P, ra: P,
-  color: string, accent: string, style: string
+  lhRaw: Point2D,
+  rhRaw: Point2D,
+  lkRaw: Point2D,
+  rkRaw: Point2D,
+  laRaw: Point2D,
+  raRaw: Point2D,
+  color: string,
+  accent: string,
+  style: string,
+  fit: FitAdjustments = { scale: 1, offsetY: 0 }
 ) {
-  ctx.save();
-  ctx.shadowBlur = 22;
-  ctx.shadowColor = 'rgba(0,0,0,0.7)';
+  const hipBaseX = (lhRaw.x + rhRaw.x) / 2;
+  const hipBaseY = (lhRaw.y + rhRaw.y) / 2;
+  const scaleP = (p: Point2D): Point2D => ({
+    x: hipBaseX + (p.x - hipBaseX) * fit.scale,
+    y: hipBaseY + (p.y - hipBaseY) * fit.scale + fit.offsetY,
+  });
 
+  const lh = scaleP(lhRaw);
+  const rh = scaleP(rhRaw);
+  const lk = scaleP(lkRaw);
+  const rk = scaleP(rkRaw);
+  const la = scaleP(laRaw);
+  const ra = scaleP(raRaw);
+
+  ctx.save();
   const hipMidX = (lh.x + rh.x) / 2;
   const hipMidY = (lh.y + rh.y) / 2;
-  const hipW = Math.hypot(rh.x - lh.x, rh.y - lh.y) * 1.1;
-  const leftX = Math.min(lh.x, rh.x) - hipW * 0.8;
-  const rightX = Math.max(lh.x, rh.x) + hipW * 0.8;
-  // Fix: define bodyH used for fabric texture
-  const kneeY = (lk.y + rk.y) / 2;
-  const anklY = (la.y + ra.y) / 2;
-  const bodyH = Math.max(kneeY, anklY) - hipMidY;
+  const hipW = Math.max(30, Math.hypot(rh.x - lh.x, rh.y - lh.y) * 1.35);
+  const hipTilt = Math.atan2(rh.y - lh.y, rh.x - lh.x);
 
-  const fabricGrad = ctx.createLinearGradient(leftX, 0, rightX, 0);
-  fabricGrad.addColorStop(0, 'rgba(0,0,0,0.52)');
-  fabricGrad.addColorStop(0.16, color);
-  fabricGrad.addColorStop(0.5, accent + 'cc');
-  fabricGrad.addColorStop(0.84, color);
-  fabricGrad.addColorStop(1, 'rgba(0,0,0,0.52)');
+  const createFabricGradient = (x1: number, y1: number, x2: number, y2: number, isLeg = false) => {
+    const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+    if (isLeg) {
+      grad.addColorStop(0, 'rgba(0,0,0,0.62)');
+      grad.addColorStop(0.15, color);
+      grad.addColorStop(0.42, accent + 'd0');
+      grad.addColorStop(0.7, color);
+      grad.addColorStop(0.9, 'rgba(0,0,0,0.38)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.68)');
+    } else {
+      grad.addColorStop(0, 'rgba(0,0,0,0.48)');
+      grad.addColorStop(0.25, color);
+      grad.addColorStop(0.5, accent + 'd0');
+      grad.addColorStop(0.75, color);
+      grad.addColorStop(1, 'rgba(0,0,0,0.48)');
+    }
+    return grad;
+  };
 
-  // Fabric texture (vertical lines)
-  ctx.save();
-  ctx.globalAlpha = 0.08;
-  for (let i = 0; i < hipW * 2; i += 5) {
-    ctx.beginPath();
-    ctx.moveTo(leftX + i, hipMidY - 8);
-    ctx.lineTo(leftX + i, hipMidY + bodyH + 18);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = '#fff';
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  const applyMaterial = (mainPath: () => void) => {
-    // Soft edge
+  const applyMaterial = (
+    mainPath: () => void,
+    bounds: { x: number; y: number; w: number; h: number },
+    isLeg = false,
+    legIdx = 0
+  ) => {
     ctx.save();
-    ctx.globalAlpha = 0.19;
-    ctx.filter = 'blur(6px)';
+
+    ctx.save();
+    ctx.shadowBlur = 28;
+    ctx.shadowColor = 'rgba(0,0,0,0.68)';
+    ctx.globalAlpha = 0.38;
     mainPath();
-    ctx.fillStyle = color;
+    ctx.fillStyle = '#000';
     ctx.fill();
     ctx.restore();
 
-    // Main shape
-    ctx.save();
     mainPath();
-    ctx.fillStyle = fabricGrad;
-    ctx.globalAlpha = 0.97;
+    ctx.fillStyle = createFabricGradient(bounds.x, bounds.y, bounds.x + Math.max(1, bounds.w), bounds.y, isLeg);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
+
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha = 0.32;
+    const foldCount = isLeg ? 5 : 8;
+    for (let f = 0; f < foldCount; f++) {
+      const sBase = f + legIdx * 31;
+      const fx = bounds.x + bounds.w * (0.12 + seeded(sBase) * 0.76);
+      const fy = bounds.y + bounds.h * (isLeg ? seeded(sBase + 7) * 0.7 : 0.1);
+      const fh = bounds.h * (0.22 + seeded(sBase + 13) * 0.35);
+      const fw = Math.max(3, bounds.w * (0.05 + seeded(sBase + 19) * 0.08));
+
+      const foldGrad = ctx.createLinearGradient(fx - fw, 0, fx + fw, 0);
+      foldGrad.addColorStop(0, 'transparent');
+      foldGrad.addColorStop(0.3, 'rgba(255,255,255,0.14)');
+      foldGrad.addColorStop(0.6, 'rgba(0,0,0,0.38)');
+      foldGrad.addColorStop(1, 'transparent');
+
+      ctx.beginPath();
+      if (isLeg) {
+        ctx.moveTo(fx, fy);
+        ctx.quadraticCurveTo(
+          fx + (legIdx === 1 ? fw : -fw) * 2.5,
+          fy + fh / 2,
+          fx + (legIdx === 1 ? fw : -fw),
+          fy + fh
+        );
+      } else {
+        ctx.moveTo(fx, bounds.y);
+        ctx.quadraticCurveTo(fx + fw * (seeded(sBase + 23) - 0.5) * 2, fy + fh / 2, fx, bounds.y + bounds.h);
+      }
+      ctx.lineWidth = fw * 2.6;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = foldGrad;
+      ctx.stroke();
+    }
+
+    // Deterministic fabric texture
+    ctx.globalAlpha = 0.04;
+    const grainCount = Math.min(220, Math.floor(Math.max(1, bounds.w * bounds.h) * 0.015));
+    for (let i = 0; i < grainCount; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#fff' : '#000';
+      ctx.fillRect(
+        bounds.x + seeded(i + 100) * bounds.w,
+        bounds.y + seeded(i + 400) * bounds.h,
+        1.4,
+        1.4
+      );
+    }
     ctx.restore();
 
-    // Highlight
-    ctx.save();
-    ctx.globalAlpha = 0.1;
-    ctx.beginPath();
-    ctx.ellipse(hipMidX - hipW * 0.18, hipMidY + 18, hipW * 0.3, 16, -0.1, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff';
-    ctx.fill();
+    mainPath();
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
     ctx.restore();
   };
 
   if (style === 'skirt') {
-    const hemY = (lk.y + rk.y) / 2;
-    const fl = hipW * 0.55;
+    const hemY = (lk.y + rk.y) / 2 + hipW * 0.2;
+    const flare = hipW * 0.7;
+    const ctlY = hipMidY + (hemY - hipMidY) * 0.5;
+
     const skirtPath = () => {
       ctx.beginPath();
-      ctx.moveTo(hipMidX - hipW / 2, hipMidY);
-      ctx.quadraticCurveTo(hipMidX - hipW / 2 - fl * 0.4, (hipMidY + hemY) / 2, hipMidX - hipW / 2 - fl, hemY);
-      ctx.lineTo(hipMidX + hipW / 2 + fl, hemY);
-      ctx.quadraticCurveTo(hipMidX + hipW / 2 + fl * 0.4, (hipMidY + hemY) / 2, hipMidX + hipW / 2, hipMidY);
-      ctx.closePath();
-    };
-    applyMaterial(skirtPath);
-  } else {
-    const bL = style === 'shorts' ? lk : la;
-    const bR = style === 'shorts' ? rk : ra;
-    const le = hipW * 0.08;
-
-    const leftLeg = () => {
-      ctx.beginPath();
-      ctx.moveTo(hipMidX - hipW * 0.05, hipMidY);
-      ctx.lineTo(lh.x - hipW * 0.05, lh.y);
-      ctx.lineTo(lh.x - hipW * 0.5, lh.y);
-      ctx.lineTo(bL.x - le, bL.y);
-      ctx.lineTo(bL.x + le, bL.y);
-      ctx.closePath();
-    };
-
-    const rightLeg = () => {
-      ctx.beginPath();
-      ctx.moveTo(hipMidX + hipW * 0.05, hipMidY);
-      ctx.lineTo(rh.x + hipW * 0.05, rh.y);
+      ctx.moveTo(lh.x - hipW * 0.5, lh.y);
       ctx.lineTo(rh.x + hipW * 0.5, rh.y);
-      ctx.lineTo(bR.x + le, bR.y);
-      ctx.lineTo(bR.x - le, bR.y);
+      ctx.quadraticCurveTo(rh.x + hipW * 0.5 + flare * 0.4, ctlY, hipMidX + hipW * 0.5 + flare, hemY);
+      ctx.quadraticCurveTo(hipMidX, hemY + hipW * 0.3, hipMidX - hipW * 0.5 - flare, hemY);
+      ctx.quadraticCurveTo(lh.x - hipW * 0.5 - flare * 0.4, ctlY, lh.x - hipW * 0.5, lh.y);
       ctx.closePath();
     };
 
-    applyMaterial(leftLeg);
-    applyMaterial(rightLeg);
+    const bounds = {
+      x: hipMidX - hipW * 0.5 - flare,
+      y: hipMidY,
+      w: hipW + flare * 2,
+      h: Math.max(40, hemY - hipMidY + hipW * 0.3),
+    };
+    applyMaterial(skirtPath, bounds);
+  } else {
+    const isShorts = style === 'shorts';
+    const bL = isShorts ? lk : la;
+    const bR = isShorts ? rk : ra;
+    const leW = hipW * (isShorts ? 0.45 : 0.35);
+    const crotchY =
+      Math.min(lk.y, rk.y) - (Math.min(lk.y, rk.y) - hipMidY) * (isShorts ? 0.3 : 0.6);
 
-    // Waistband
+    const renderLeg = (hip: Point2D, knee: Point2D, ankle: Point2D, isRight: boolean) => {
+      const dir = isRight ? 1 : -1;
+      const hx = hip.x + dir * hipW * 0.45;
+      const cx = hipMidX + dir * hipW * 0.1;
+      const outKneeX = knee.x + dir * leW * 0.9;
+      const inKneeX = knee.x - dir * leW * 0.7;
+      const outAnkleX = ankle.x + dir * leW;
+      const inAnkleX = ankle.x - dir * leW;
+
+      const legPath = () => {
+        ctx.beginPath();
+        ctx.moveTo(cx, hipMidY);
+        ctx.lineTo(hx, hip.y);
+        ctx.quadraticCurveTo(hx + dir * leW * 0.2, (hip.y + knee.y) / 2, outKneeX, knee.y);
+        ctx.lineTo(outAnkleX, ankle.y);
+        ctx.quadraticCurveTo(ankle.x, ankle.y + leW * 0.3, inAnkleX, ankle.y);
+        ctx.lineTo(inKneeX, knee.y);
+        ctx.quadraticCurveTo(cx - dir * leW * 0.1, (crotchY + knee.y) / 2, cx, crotchY);
+        ctx.closePath();
+      };
+
+      const boundsX = Math.min(hx, cx, outAnkleX, inAnkleX);
+      const boundsW = Math.max(hx, cx, outAnkleX, inAnkleX) - boundsX;
+      applyMaterial(
+        legPath,
+        { x: boundsX, y: hipMidY, w: boundsW, h: Math.max(30, ankle.y - hipMidY) },
+        true,
+        isRight ? 1 : 0
+      );
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(hx, hip.y);
+      ctx.quadraticCurveTo(hx + dir * leW * 0.2, (hip.y + knee.y) / 2, outKneeX, knee.y);
+      ctx.lineTo(outAnkleX, ankle.y);
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    if (bL.y < bR.y) {
+      renderLeg(lh, lk, bL, false);
+      renderLeg(rh, rk, bR, true);
+    } else {
+      renderLeg(rh, rk, bR, true);
+      renderLeg(lh, lk, bL, false);
+    }
+
+    // Fly stitch
     ctx.beginPath();
-    ctx.roundRect(lh.x - hipW * 0.5, hipMidY - 12, hipW, 16, 4);
-    const wbGrad = ctx.createLinearGradient(lh.x - hipW * 0.5, 0, lh.x + hipW * 0.5, 0);
-    wbGrad.addColorStop(0, 'rgba(0,0,0,0.5)');
-    wbGrad.addColorStop(0.5, color);
-    wbGrad.addColorStop(1, 'rgba(0,0,0,0.5)');
-    ctx.fillStyle = wbGrad;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-    ctx.lineWidth = 2;
+    ctx.moveTo(hipMidX - hipW * 0.08, hipMidY);
+    ctx.quadraticCurveTo(hipMidX - hipW * 0.1, crotchY, hipMidX, crotchY + hipW * 0.05);
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
+    ctx.setLineDash([]);
   }
 
+  // Detailed 3D Waistband
+  ctx.save();
+  ctx.translate(hipMidX, hipMidY);
+  ctx.rotate(hipTilt);
+
+  const wbH = 20;
+  const wbW = hipW * 1.05;
+  const wbY = -11;
+
+  ctx.beginPath();
+  ctx.roundRect(-wbW / 2, wbY, wbW, wbH, [4, 4, 6, 6]);
+  const wbGrad = ctx.createLinearGradient(-wbW / 2, 0, wbW / 2, 0);
+  wbGrad.addColorStop(0, 'rgba(0,0,0,0.8)');
+  wbGrad.addColorStop(0.2, color);
+  wbGrad.addColorStop(0.5, accent);
+  wbGrad.addColorStop(0.8, color);
+  wbGrad.addColorStop(1, 'rgba(0,0,0,0.8)');
+  ctx.fillStyle = wbGrad;
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-wbW / 2, wbY + 1.5);
+  ctx.lineTo(wbW / 2, wbY + 1.5);
+  ctx.stroke();
+
+  const drawLoop = (x: number) => {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x - 4, wbY - 2, 8, wbH + 4, 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+  drawLoop(-wbW * 0.35);
+  drawLoop(wbW * 0.35);
+  drawLoop(-wbW * 0.15);
+  drawLoop(wbW * 0.15);
+
+  ctx.beginPath();
+  ctx.arc(0, wbY + wbH / 2, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#b87333';
+  ctx.fill();
+  ctx.strokeStyle = '#5c3a1a';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.restore();
   ctx.restore();
 }
 
 // ── Outfit (combined top + bottom) ─────────────────────────────────────────
 export function drawOutfit(
   ctx: CanvasRenderingContext2D,
-  poseLm: P[],
-  topColor: string, topAccent: string,
-  bottomColor: string, bottomAccent: string, bottomStyle: string,
-  px: (l: { x: number; y: number }) => P
+  lm: Point2D[],
+  topColor: string,
+  topAccent: string,
+  bottomColor: string,
+  bottomAccent: string,
+  bottomStyle: string,
+  fit: FitAdjustments = { scale: 1, offsetY: 0 }
 ) {
-  const lm = poseLm;
-  if (lm[11] && lm[12] && lm[23] && lm[24]) {
-    drawTopWear(ctx, px(lm[11]), px(lm[12]), px(lm[23]), px(lm[24]), topColor, topAccent);
-  }
   if (lm[23] && lm[24] && lm[25] && lm[26] && lm[27] && lm[28]) {
-    drawBottomWear(ctx, px(lm[23]), px(lm[24]), px(lm[25]), px(lm[26]), px(lm[27]), px(lm[28]), bottomColor, bottomAccent, bottomStyle);
+    drawBottomWear(ctx, lm[23], lm[24], lm[25], lm[26], lm[27], lm[28], bottomColor, bottomAccent, bottomStyle, fit);
+  }
+  if (lm[11] && lm[12] && lm[23] && lm[24]) {
+    drawTopWear(ctx, lm[11], lm[12], lm[23], lm[24], topColor, topAccent, fit);
   }
 }
 
-// ── Skeleton overlay (debug / decoration) ──────────────────────────────────
-export function drawSkeletonDots(ctx: CanvasRenderingContext2D, lm: P[], accent: string) {
-  const keyPoints = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+// ── Skeleton HUD Overlay ───────────────────────────────────────────────────
+export function drawPoseSkeleton(ctx: CanvasRenderingContext2D, lm: Point2D[], accent: string) {
+  const edges: [number, number][] = [
+    [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+    [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
+  ];
   ctx.save();
-  keyPoints.forEach(i => {
+  ctx.strokeStyle = accent + '88';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  edges.forEach(([a, b]) => {
+    if (!lm[a] || !lm[b]) return;
+    ctx.beginPath();
+    ctx.moveTo(lm[a].x, lm[a].y);
+    ctx.lineTo(lm[b].x, lm[b].y);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach((i) => {
     if (!lm[i]) return;
     ctx.beginPath();
     ctx.arc(lm[i].x, lm[i].y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(lm[i].x, lm[i].y, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+export function drawFaceMeshHud(ctx: CanvasRenderingContext2D, lm: Point2D[], accent: string) {
+  const key = [33, 133, 362, 263, 168, 70, 300, 234, 454, 1, 61, 291, 152, 10];
+  ctx.save();
+  ctx.strokeStyle = accent + '55';
+  ctx.lineWidth = 1;
+  // Subtle contour around eyes & bridge
+  [33, 133, 168, 362, 263].forEach((idx, i, arr) => {
+    if (i === 0 || !lm[idx] || !lm[arr[i - 1]]) return;
+    ctx.beginPath();
+    ctx.moveTo(lm[arr[i - 1]].x, lm[arr[i - 1]].y);
+    ctx.lineTo(lm[idx].x, lm[idx].y);
+    ctx.stroke();
+  });
+  key.forEach((idx) => {
+    if (!lm[idx]) return;
+    ctx.beginPath();
+    ctx.arc(lm[idx].x, lm[idx].y, 2.5, 0, Math.PI * 2);
     ctx.fillStyle = accent;
-    ctx.globalAlpha = 0.7;
     ctx.fill();
   });
   ctx.restore();

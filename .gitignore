@@ -31,6 +31,7 @@ frontend/yarn-error.log*
 frontend/.pnpm-debug.log*
 frontend/.env*
 frontend/.vercel
+.vercel/
 frontend/*.tsbuildinfo
 frontend/next-env.d.ts
 
