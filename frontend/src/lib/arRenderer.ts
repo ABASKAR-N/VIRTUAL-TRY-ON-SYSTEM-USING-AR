@@ -1,21 +1,125 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// AR Renderer — Canvas drawing functions for the Virtual Try-On system
+// AR Renderer — Realistic Snapchat-style 3D Face & Articulated Cloth Renderer
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type Point2D = { x: number; y: number };
+import type { Point2D } from './trackingFilter';
+
+export type { Point2D };
+
+export type FilterPreset = 'natural' | 'studio' | 'glam' | 'cyber';
 
 export interface FitAdjustments {
-  scale: number;   // 0.8 .. 1.25 (default 1)
-  offsetY: number; // -30 .. 30 px (default 0)
+  scale: number;   // 0.8 .. 1.25
+  offsetY: number; // -30 .. 30 px
 }
 
-// Deterministic pseudo-random helper so fabric grain & creases don't flicker at 60fps
+export interface TrackingDynamics {
+  sway: Point2D;
+  speed: number;
+  trail: { x: number; y: number; alpha: number }[];
+  preset?: FilterPreset;
+}
+
+const DEFAULT_DYNAMICS: TrackingDynamics = {
+  sway: { x: 0, y: 0 },
+  speed: 0,
+  trail: [],
+  preset: 'studio',
+};
+
 function seeded(i: number): number {
   const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
   return x - Math.floor(x);
 }
 
-// ── Glasses ────────────────────────────────────────────────────────────────
+// ── Motion Trail / Snapchat Lens Shimmer ───────────────────────────────────
+export function drawMotionTrail(
+  ctx: CanvasRenderingContext2D,
+  trail: { x: number; y: number; alpha: number }[],
+  accent: string,
+  preset: FilterPreset
+) {
+  if (trail.length < 2 || (preset !== 'glam' && preset !== 'cyber')) return;
+
+  ctx.save();
+  if (preset === 'cyber') {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 1; i < trail.length; i++) {
+      const p0 = trail[i - 1];
+      const p1 = trail[i];
+      const a = Math.min(0.65, p1.alpha * 0.55);
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = a;
+      ctx.lineWidth = 2 + p1.alpha * 6;
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = accent;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+  } else {
+    // Glam / editorial shimmer bokeh particles trailing along movement
+    trail.forEach((pt, i) => {
+      const r = 2 + seeded(i * 7) * 4.5;
+      const jx = (seeded(i * 13 + 3) - 0.5) * 32;
+      const jy = (seeded(i * 19 + 5) - 0.5) * 26;
+      ctx.globalAlpha = pt.alpha * 0.55;
+      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : accent;
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = accent;
+      ctx.beginPath();
+      ctx.arc(pt.x + jx, pt.y + jy, r * pt.alpha, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+  ctx.restore();
+}
+
+// ── Snapchat-Style Subtle Facial Studio Glow ───────────────────────────────
+export function drawFaceLensEffects(
+  ctx: CanvasRenderingContext2D,
+  lm: Point2D[],
+  accent: string,
+  preset: FilterPreset,
+  trail: { x: number; y: number; alpha: number }[]
+) {
+  const noseTip = lm[1];
+  const leftCheek = lm[234];
+  const rightCheek = lm[454];
+  const forehead = lm[10];
+  const chin = lm[152];
+  if (!noseTip || !leftCheek || !rightCheek || !forehead || !chin) return;
+
+  const faceW = Math.hypot(rightCheek.x - leftCheek.x, rightCheek.y - leftCheek.y);
+  const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
+
+  if (preset === 'studio' || preset === 'glam') {
+    ctx.save();
+    // Subtle cheek/highlight softbox reflection like beauty/studio lens
+    const drawHighlight = (cx: number, cy: number, radius: number, alpha: number, color: string) => {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      g.addColorStop(0, color);
+      g.addColorStop(1, 'transparent');
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    drawHighlight(noseTip.x, forehead.y + faceH * 0.25, faceW * 0.55, 0.08, '#ffffff');
+    if (preset === 'glam') {
+      drawHighlight(leftCheek.x + faceW * 0.22, noseTip.y, faceW * 0.22, 0.14, accent);
+      drawHighlight(rightCheek.x - faceW * 0.22, noseTip.y, faceW * 0.22, 0.14, accent);
+    }
+    ctx.restore();
+  }
+
+  drawMotionTrail(ctx, trail, accent, preset);
+}
+
+// ── Glasses (3D Yaw/Pitch Perspective + Occlusion + Dynamic Glare) ─────────
 export function drawGlasses(
   ctx: CanvasRenderingContext2D,
   lm: Point2D[],
@@ -25,13 +129,15 @@ export function drawGlasses(
   accent: string,
   video?: HTMLVideoElement | HTMLImageElement,
   fit: FitAdjustments = { scale: 1, offsetY: 0 },
-  mirrored = true
+  mirrored = true,
+  dynamics: TrackingDynamics = DEFAULT_DYNAMICS
 ) {
   const loOuter = lm[33];
   const loInner = lm[133];
   const roInner = lm[362];
   const roOuter = lm[263];
   const noseBridge = lm[168];
+  const noseTip = lm[1];
   const lEar = lm[234];
   const rEar = lm[454];
   const lBrow = lm[70];
@@ -42,39 +148,59 @@ export function drawGlasses(
   const lCy = (loOuter.y + loInner.y) / 2 + fit.offsetY;
   const rCx = (roInner.x + roOuter.x) / 2;
   const rCy = (roInner.y + roOuter.y) / 2 + fit.offsetY;
-  const faceW = Math.hypot(roOuter.x - loOuter.x, roOuter.y - loOuter.y);
-  const lensW = Math.hypot(loOuter.x - loInner.x, loOuter.y - loInner.y) * 1.75 * fit.scale;
-  const lensH =
-    lensW *
+  const faceW = Math.max(40, Math.hypot(roOuter.x - loOuter.x, roOuter.y - loOuter.y));
+
+  // Estimate 3D Head Yaw (-1 left turn .. +1 right turn) & Pitch
+  let yaw = 0;
+  if (lEar && rEar && noseTip) {
+    const leftSpan = Math.max(1, noseTip.x - lEar.x);
+    const rightSpan = Math.max(1, rEar.x - noseTip.x);
+    yaw = Math.max(-0.85, Math.min(0.85, (rightSpan - leftSpan) / (rightSpan + leftSpan)));
+  }
+  const pitch = noseTip
+    ? Math.max(-0.35, Math.min(0.35, ((noseTip.y - noseBridge.y) / faceW - 0.34) * 1.4))
+    : 0;
+
+  const angle = Math.atan2(rCy - lCy, rCx - lCx);
+  const baseLensW = Math.hypot(loOuter.x - loInner.x, loOuter.y - loInner.y) * 1.78 * fit.scale;
+  const baseLensH =
+    baseLensW *
     (shape === 'shield' || shape === 'oversized'
       ? 0.56
       : shape === 'round'
       ? 0.72
       : 0.65);
-  const angle = Math.atan2(rCy - lCy, rCx - lCx);
-  const frameThick = Math.max(3.5, faceW * 0.028 * fit.scale);
+
+  // Foreshortening per eye based on 3D yaw
+  const leftYawScale = Math.max(0.55, 1 - Math.max(0, -yaw) * 0.45);
+  const rightYawScale = Math.max(0.55, 1 - Math.max(0, yaw) * 0.45);
+  const pitchScale = Math.max(0.78, 1 - Math.abs(pitch) * 0.28);
+
+  const frameThick = Math.max(3.2, faceW * 0.028 * fit.scale);
+  const swayShiftX = dynamics.sway.x * 0.14;
+  const swayShiftY = dynamics.sway.y * 0.14;
 
   ctx.save();
 
-  // 1. Cast Shadow on Face (multi-layer AO)
+  // 1. Contact Shadow on Face & Nose Bridge (shifts with head angle)
   for (let s = 0; s < 2; s++) {
     ctx.save();
-    ctx.filter = s === 0 ? 'blur(18px)' : 'blur(6px)';
-    ctx.globalAlpha = s === 0 ? 0.28 : 0.14;
+    ctx.filter = s === 0 ? 'blur(16px)' : 'blur(6px)';
+    ctx.globalAlpha = s === 0 ? 0.3 : 0.16;
     ctx.fillStyle = '#000';
     [
-      { cx: lCx, cy: lCy },
-      { cx: rCx, cy: rCy },
-    ].forEach(({ cx, cy }) => {
+      { cx: lCx + swayShiftX, cy: lCy + swayShiftY, w: baseLensW * leftYawScale },
+      { cx: rCx + swayShiftX, cy: rCy + swayShiftY, w: baseLensW * rightYawScale },
+    ].forEach(({ cx, cy, w }) => {
       ctx.save();
-      ctx.translate(cx, cy + (s === 0 ? 12 : 5));
+      ctx.translate(cx - yaw * 6, cy + (s === 0 ? 11 : 4) + pitch * 8);
       ctx.rotate(angle);
       ctx.beginPath();
       ctx.ellipse(
         0,
         0,
-        lensW / (s === 0 ? 1.6 : 1.9),
-        lensH / (s === 0 ? 1.6 : 2.2),
+        (w * pitchScale) / (s === 0 ? 1.65 : 1.95),
+        (baseLensH * pitchScale) / (s === 0 ? 1.65 : 2.2),
         0,
         0,
         Math.PI * 2
@@ -128,35 +254,78 @@ export function drawGlasses(
     ctx.closePath();
   };
 
-  const drawLens = (cx: number, cy: number) => {
+  // Temple Arms drawn behind lenses with yaw-aware occlusion
+  const drawTemple = (from: Point2D, ear: Point2D | undefined, dir: number, visibility: number) => {
+    if (visibility <= 0.12) return;
+    const fy = from.y + fit.offsetY + swayShiftY;
+    const fx = from.x + swayShiftX;
+    const ex = ear ? ear.x : fx + dir * faceW * 0.55 * visibility;
+    const ey = (ear ? ear.y : fy + faceW * 0.14) + fit.offsetY * 0.5;
+
     ctx.save();
-    ctx.translate(cx, cy);
+    ctx.globalAlpha = Math.min(1, visibility);
+    ctx.save();
+    ctx.globalAlpha *= 0.3;
+    ctx.filter = 'blur(3px)';
+    ctx.beginPath();
+    ctx.moveTo(fx, fy + 2);
+    ctx.bezierCurveTo(fx + dir * 18, fy - 8, ex - dir * 14, ey - 10, ex, ey + 8);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = frameThick + 1;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.bezierCurveTo(fx + dir * 18, fy - 10, ex - dir * 14, ey - 12, ex, ey + 5);
+    ctx.strokeStyle = frameColor;
+    ctx.lineWidth = frameThick;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(fx + dir * 5, fy - 2);
+    ctx.bezierCurveTo(fx + dir * 22, fy - 12, ex - dir * 18, ey - 14, ex - dir * 5, ey + 2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const leftTempleVis = Math.max(0, 1 + yaw * 1.45);
+  const rightTempleVis = Math.max(0, 1 - yaw * 1.45);
+  drawTemple(loOuter, lEar, -1, leftTempleVis);
+  drawTemple(roOuter, rEar, 1, rightTempleVis);
+
+  const drawLens = (cx: number, cy: number, lw: number, lh: number) => {
+    ctx.save();
+    ctx.translate(cx + swayShiftX, cy + swayShiftY);
     ctx.rotate(angle);
 
-    // A. Refraction (magnified source behind lens)
+    // Optical Refraction
     if (video) {
       const vw = video instanceof HTMLVideoElement ? video.videoWidth : video.naturalWidth;
       const vh = video instanceof HTMLVideoElement ? video.videoHeight : video.naturalHeight;
       if (vw > 0 && vh > 0) {
         ctx.save();
-        defineLensPath(lensW, lensH);
+        defineLensPath(lw, lh);
         ctx.clip();
         const zoom = 1.06;
         const cw = ctx.canvas.width;
         const ch = ctx.canvas.height;
         const normCx = cx / cw;
         const normCy = cy / ch;
-        const sw = ((lensW / cw) * vw) / zoom;
-        const sh = ((lensH / ch) * vh) / zoom;
+        const sw = ((lw / cw) * vw) / zoom;
+        const sh = ((lh / ch) * vh) / zoom;
         const sx = (mirrored ? 1 - normCx : normCx) * vw - sw / 2;
         const sy = normCy * vh - sh / 2;
         ctx.save();
         if (mirrored) ctx.scale(-1, 1);
-        ctx.drawImage(video, sx, sy, sw, sh, -lensW / 2, -lensH / 2, lensW, lensH);
+        ctx.drawImage(video, sx, sy, sw, sh, -lw / 2, -lh / 2, lw, lh);
         ctx.restore();
 
         ctx.globalAlpha = 0.08;
-        const dg = ctx.createRadialGradient(0, 0, 0, 0, 0, lensW / 2);
+        const dg = ctx.createRadialGradient(0, 0, 0, 0, 0, lw / 2);
         dg.addColorStop(0, 'transparent');
         dg.addColorStop(0.7, 'transparent');
         dg.addColorStop(1, lensColor);
@@ -166,9 +335,9 @@ export function drawGlasses(
       }
     }
 
-    // B. Polarized lens gradient
-    defineLensPath(lensW, lensH);
-    const lg = ctx.createLinearGradient(0, -lensH / 2, 0, lensH / 2);
+    // Polarized Tint
+    defineLensPath(lw, lh);
+    const lg = ctx.createLinearGradient(0, -lh / 2, 0, lh / 2);
     lg.addColorStop(0, lensColor);
     lg.addColorStop(0.35, accent + '44');
     lg.addColorStop(0.65, lensColor);
@@ -177,136 +346,111 @@ export function drawGlasses(
     ctx.fillStyle = lg;
     ctx.fill();
 
-    // C. Subtle chromatic edge
+    // Dynamic Specular Glare sweeping with head yaw/pitch
     ctx.save();
-    ctx.globalAlpha = 0.12;
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = '#ff3b30';
-    defineLensPath(lensW + 2, lensH + 1);
-    ctx.stroke();
-    ctx.translate(1.2, 0.5);
-    ctx.strokeStyle = '#007aff';
-    defineLensPath(lensW + 2, lensH + 1);
-    ctx.stroke();
-    ctx.restore();
-
-    // D. Environment reflection sweep
-    ctx.save();
-    defineLensPath(lensW, lensH);
+    defineLensPath(lw, lh);
     ctx.clip();
-    const rg = ctx.createLinearGradient(-lensW * 0.6, -lensH * 0.6, lensW * 0.6, lensH * 0.6);
+    const glareOffset = yaw * lw * 0.45;
+    const rg = ctx.createLinearGradient(
+      -lw * 0.65 + glareOffset,
+      -lh * 0.65,
+      lw * 0.65 + glareOffset,
+      lh * 0.65
+    );
     rg.addColorStop(0, 'rgba(255,255,255,0.48)');
-    rg.addColorStop(0.12, 'rgba(255,255,255,0.08)');
+    rg.addColorStop(0.14, 'rgba(255,255,255,0.08)');
     rg.addColorStop(0.45, 'transparent');
-    rg.addColorStop(0.85, 'rgba(255,255,255,0.12)');
-    rg.addColorStop(1, 'rgba(255,255,255,0.22)');
+    rg.addColorStop(0.84, 'rgba(255,255,255,0.14)');
+    rg.addColorStop(1, 'rgba(255,255,255,0.24)');
     ctx.fillStyle = rg;
     ctx.fill();
 
-    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = 0.46;
     ctx.beginPath();
-    ctx.roundRect(-lensW * 0.28, -lensH * 0.38, lensW * 0.14, lensH * 0.28, 3);
+    ctx.roundRect(-lw * 0.28 + glareOffset * 0.35, -lh * 0.36, lw * 0.14, lh * 0.28, 3);
     ctx.fillStyle = 'rgba(255,255,255,0.42)';
-    ctx.fill();
-    ctx.globalAlpha = 0.28;
-    ctx.beginPath();
-    ctx.ellipse(lensW * 0.18, -lensH * 0.15, lensW * 0.04, lensH * 0.06, 0.3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.fill();
     ctx.restore();
 
-    // E. 3D Frame Bevel
+    // 3D Frame Bevel
     if (shape !== 'rimless') {
       ctx.lineWidth = frameThick + 2;
-      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.strokeStyle = 'rgba(0,0,0,0.48)';
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      defineLensPath(lensW, lensH);
+      defineLensPath(lw, lh);
       ctx.stroke();
 
       ctx.lineWidth = frameThick;
       ctx.strokeStyle = frameColor;
-      defineLensPath(lensW, lensH);
+      defineLensPath(lw, lh);
       ctx.stroke();
 
       ctx.save();
-      defineLensPath(lensW, lensH);
+      defineLensPath(lw, lh);
       ctx.clip();
-      ctx.lineWidth = frameThick * 2.4;
-      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = frameThick * 2.2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.32)';
       ctx.beginPath();
-      ctx.moveTo(-lensW, -lensH * 0.48);
-      ctx.lineTo(lensW, -lensH * 0.48);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-      ctx.beginPath();
-      ctx.moveTo(-lensW, lensH * 0.42);
-      ctx.lineTo(lensW, lensH * 0.42);
+      ctx.moveTo(-lw, -lh * 0.48);
+      ctx.lineTo(lw, -lh * 0.48);
       ctx.stroke();
       ctx.restore();
 
       ctx.lineWidth = 1;
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      defineLensPath(lensW - frameThick, lensH - frameThick);
+      defineLensPath(Math.max(4, lw - frameThick), Math.max(4, lh - frameThick));
       ctx.stroke();
     } else {
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(255,255,255,0.38)';
-      defineLensPath(lensW, lensH);
-      ctx.stroke();
-      ctx.lineWidth = 0.8;
-      ctx.strokeStyle = frameColor;
-      ctx.beginPath();
-      ctx.moveTo(-lensW / 2.5, lensH / 3);
-      ctx.lineTo(lensW / 2.5, lensH / 3);
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      defineLensPath(lw, lh);
       ctx.stroke();
     }
 
     ctx.restore();
   };
 
-  drawLens(lCx, lCy);
-  drawLens(rCx, rCy);
+  // Draw further lens first for accurate 3D overlap on extreme turns
+  if (yaw >= 0) {
+    drawLens(rCx, rCy, baseLensW * rightYawScale, baseLensH * pitchScale);
+    drawLens(lCx, lCy, baseLensW * leftYawScale, baseLensH * pitchScale);
+  } else {
+    drawLens(lCx, lCy, baseLensW * leftYawScale, baseLensH * pitchScale);
+    drawLens(rCx, rCy, baseLensW * rightYawScale, baseLensH * pitchScale);
+  }
 
-  // Nose Pads
+  // Nose Pads & 3D Bridge
   const padW = Math.max(2.5, faceW * 0.017);
   const padH = padW * 1.8;
   const drawNosePad = (x: number, y: number, side: number) => {
     ctx.save();
-    ctx.translate(x, y + fit.offsetY);
+    ctx.translate(x + swayShiftX, y + fit.offsetY + swayShiftY);
     ctx.rotate(angle + side * 0.35);
     ctx.beginPath();
-    ctx.moveTo(0, -padH * 1.5);
-    ctx.lineTo(0, 0);
-    ctx.strokeStyle = 'rgba(180,180,180,0.6)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.beginPath();
     ctx.ellipse(0, 0, padW, padH, 0, 0, Math.PI * 2);
-    const pg = ctx.createRadialGradient(-padW * 0.3, -padH * 0.3, 0, 0, 0, padH);
-    pg.addColorStop(0, 'rgba(255,255,255,0.8)');
-    pg.addColorStop(0.5, 'rgba(200,200,200,0.5)');
-    pg.addColorStop(1, 'rgba(100,100,100,0.3)');
-    ctx.fillStyle = pg;
+    ctx.fillStyle = 'rgba(220,220,230,0.55)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
     ctx.restore();
   };
-  drawNosePad(noseBridge.x - faceW * 0.04, noseBridge.y + faceW * 0.04, -1);
-  drawNosePad(noseBridge.x + faceW * 0.04, noseBridge.y + faceW * 0.04, 1);
+  drawNosePad(noseBridge.x - faceW * 0.038, noseBridge.y + faceW * 0.04, -1);
+  drawNosePad(noseBridge.x + faceW * 0.038, noseBridge.y + faceW * 0.04, 1);
 
-  // Bridge
   ctx.save();
   ctx.beginPath();
-  ctx.moveTo(loInner.x, loInner.y + fit.offsetY);
+  ctx.moveTo(loInner.x + swayShiftX, loInner.y + fit.offsetY + swayShiftY);
   const bMidY =
-    lBrow && rBrow
-      ? Math.min(noseBridge.y - 6, (lBrow.y + rBrow.y) / 2 + 8) + fit.offsetY
-      : noseBridge.y - 8 + fit.offsetY;
-  ctx.quadraticCurveTo(noseBridge.x, bMidY, roInner.x, roInner.y + fit.offsetY);
+    (lBrow && rBrow
+      ? Math.min(noseBridge.y - 6, (lBrow.y + rBrow.y) / 2 + 8)
+      : noseBridge.y - 8) +
+    fit.offsetY +
+    swayShiftY;
+  ctx.quadraticCurveTo(
+    noseBridge.x + swayShiftX - yaw * 6,
+    bMidY,
+    roInner.x + swayShiftX,
+    roInner.y + fit.offsetY + swayShiftY
+  );
   ctx.strokeStyle = 'rgba(0,0,0,0.4)';
   ctx.lineWidth = frameThick + 1.5;
   ctx.stroke();
@@ -318,53 +462,10 @@ export function drawGlasses(
   ctx.stroke();
   ctx.restore();
 
-  // Temple Arms
-  ctx.save();
-  const drawTemple = (from: Point2D, ear: Point2D | undefined, dir: number) => {
-    const fy = from.y + fit.offsetY;
-    const ex = ear ? ear.x : from.x + dir * faceW * 0.55;
-    const ey = (ear ? ear.y : from.y + faceW * 0.15) + fit.offsetY;
-    ctx.save();
-    ctx.globalAlpha = 0.28;
-    ctx.filter = 'blur(3px)';
-    ctx.beginPath();
-    ctx.moveTo(from.x, fy + 2);
-    ctx.bezierCurveTo(from.x + dir * 20, fy - 8, ex - dir * 15, ey - 10, ex, ey + 8);
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth = frameThick + 1;
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.beginPath();
-    ctx.moveTo(from.x, fy);
-    ctx.bezierCurveTo(from.x + dir * 20, fy - 10, ex - dir * 15, ey - 12, ex, ey + 5);
-    ctx.strokeStyle = frameColor;
-    ctx.lineWidth = frameThick;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(from.x + dir * 5, fy - 2);
-    ctx.bezierCurveTo(from.x + dir * 25, fy - 12, ex - dir * 20, ey - 14, ex - dir * 5, ey + 2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(ex, ey + 5);
-    ctx.quadraticCurveTo(ex + dir * 3, ey + 18, ex - dir * 4, ey + 25);
-    ctx.strokeStyle = frameColor;
-    ctx.lineWidth = frameThick * 0.7;
-    ctx.stroke();
-  };
-  drawTemple(loOuter, lEar, -1);
-  drawTemple(roOuter, rEar, 1);
-  ctx.restore();
-
   ctx.restore();
 }
 
-// ── Top Wear ────────────────────────────────────────────────────────────────
+// ── Top Wear (Articulated Sleeves + Spring Cloth Trailing) ──────────────────
 export function drawTopWear(
   ctx: CanvasRenderingContext2D,
   lsRaw: Point2D,
@@ -373,95 +474,124 @@ export function drawTopWear(
   rhRaw: Point2D,
   color: string,
   accent: string,
-  fit: FitAdjustments = { scale: 1, offsetY: 0 }
+  fit: FitAdjustments = { scale: 1, offsetY: 0 },
+  leRaw?: Point2D,
+  reRaw?: Point2D,
+  dynamics: TrackingDynamics = DEFAULT_DYNAMICS
 ) {
-  const cx = (lsRaw.x + rsRaw.x) / 2;
-  const scalePoint = (p: Point2D, anchorY: number): Point2D => ({
-    x: cx + (p.x - cx) * fit.scale,
-    y: anchorY + (p.y - anchorY) * fit.scale + fit.offsetY,
+  const cxRaw = (lsRaw.x + rsRaw.x) / 2;
+  const anchorY = (lsRaw.y + rsRaw.y) / 2;
+  const scalePoint = (p: Point2D, swayFactor = 0): Point2D => ({
+    x: cxRaw + (p.x - cxRaw) * fit.scale + dynamics.sway.x * swayFactor,
+    y: anchorY + (p.y - anchorY) * fit.scale + fit.offsetY + dynamics.sway.y * swayFactor,
   });
 
-  const anchorY = (lsRaw.y + rsRaw.y) / 2;
-  const ls = scalePoint(lsRaw, anchorY);
-  const rs = scalePoint(rsRaw, anchorY);
-  const lh = scalePoint(lhRaw, anchorY);
-  const rh = scalePoint(rhRaw, anchorY);
+  const ls = scalePoint(lsRaw, 0.12);
+  const rs = scalePoint(rsRaw, 0.12);
+  const lh = scalePoint(lhRaw, 0.72);
+  const rh = scalePoint(rhRaw, 0.72);
+  const le = leRaw ? scalePoint(leRaw, 0.55) : undefined;
+  const re = reRaw ? scalePoint(reRaw, 0.55) : undefined;
 
+  const cx = (ls.x + rs.x) / 2;
   const topY = (ls.y + rs.y) / 2;
-  const sw = Math.hypot(rs.x - ls.x, rs.y - ls.y);
-  const arm = sw * 0.56;
+  const sw = Math.max(40, Math.hypot(rs.x - ls.x, rs.y - ls.y));
+  const arm = sw * 0.52;
   const hipY = (lh.y + rh.y) / 2;
-  const bodyH = Math.max(40, hipY - topY);
-  const nw = sw * 0.18;
-  const nd = bodyH * 0.18;
+  const bodyH = Math.max(44, hipY - topY);
+  const nw = sw * 0.2;
+  const nd = bodyH * 0.17;
 
   ctx.save();
-  ctx.shadowBlur = 32;
-  ctx.shadowColor = 'rgba(0,0,0,0.62)';
+  ctx.shadowBlur = 28;
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
 
   const fabricGrad = ctx.createLinearGradient(ls.x - arm, 0, rs.x + arm, 0);
-  fabricGrad.addColorStop(0, 'rgba(0,0,0,0.45)');
+  fabricGrad.addColorStop(0, 'rgba(0,0,0,0.46)');
   fabricGrad.addColorStop(0.18, color);
   fabricGrad.addColorStop(0.5, accent + 'd8');
   fabricGrad.addColorStop(0.82, color);
-  fabricGrad.addColorStop(1, 'rgba(0,0,0,0.45)');
+  fabricGrad.addColorStop(1, 'rgba(0,0,0,0.46)');
 
-  const definePath = () => {
+  const drawSleeve = (shoulder: Point2D, elbow: Point2D | undefined, dir: number) => {
+    const endX = elbow ? elbow.x : shoulder.x + dir * arm * 0.85;
+    const endY = elbow ? elbow.y : shoulder.y + bodyH * 0.34;
+    const sleeveW = sw * 0.17;
+    const angle = Math.atan2(endY - shoulder.y, endX - shoulder.x);
+    const nx = -Math.sin(angle) * sleeveW;
+    const ny = Math.cos(angle) * sleeveW;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(shoulder.x + nx * 1.15, shoulder.y + ny * 1.15);
+    ctx.lineTo(endX + nx * 0.82, endY + ny * 0.82);
+    ctx.lineTo(endX - nx * 0.82, endY - ny * 0.82);
+    ctx.lineTo(shoulder.x - nx * 1.15, shoulder.y - ny * 1.15);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.94;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Articulated sleeves follow elbow landmarks
+  drawSleeve(ls, le, -1);
+  drawSleeve(rs, re, 1);
+
+  const defineTorsoPath = () => {
     ctx.beginPath();
     ctx.moveTo(cx + nw, topY);
-    ctx.lineTo(rs.x + arm * 0.13, topY - bodyH * 0.04);
-    ctx.lineTo(rs.x + arm, topY + bodyH * 0.02);
-    ctx.lineTo(rs.x + arm * 0.82, topY + bodyH * 0.33);
-    ctx.lineTo(rs.x * 0.92 + cx * 0.08, topY + bodyH * 0.36);
-    ctx.lineTo(rs.x * 0.55 + cx * 0.45, hipY);
-    ctx.lineTo(ls.x * 0.55 + cx * 0.45, hipY);
-    ctx.lineTo(ls.x * 0.92 + cx * 0.08, topY + bodyH * 0.36);
-    ctx.lineTo(ls.x - arm * 0.82, topY + bodyH * 0.33);
-    ctx.lineTo(ls.x - arm, topY + bodyH * 0.02);
-    ctx.lineTo(ls.x - arm * 0.13, topY - bodyH * 0.04);
+    ctx.lineTo(rs.x + sw * 0.08, topY - bodyH * 0.03);
+    ctx.quadraticCurveTo(rs.x + sw * 0.14, topY + bodyH * 0.2, rs.x * 0.94 + cx * 0.06, topY + bodyH * 0.38);
+    ctx.lineTo(rh.x + sw * 0.06, hipY);
+    ctx.quadraticCurveTo(cx, hipY + 8, lh.x - sw * 0.06, hipY);
+    ctx.lineTo(ls.x * 0.94 + cx * 0.06, topY + bodyH * 0.38);
+    ctx.quadraticCurveTo(ls.x - sw * 0.14, topY + bodyH * 0.2, ls.x - sw * 0.08, topY - bodyH * 0.03);
     ctx.lineTo(cx - nw, topY);
-    ctx.quadraticCurveTo(cx, topY + nd * 1.6, cx + nw, topY);
+    ctx.quadraticCurveTo(cx, topY + nd * 1.65, cx + nw, topY);
     ctx.closePath();
   };
 
-  // 1. Edge AO Shadow
+  // AO Feather Shadow
   ctx.save();
-  ctx.globalAlpha = 0.28;
+  ctx.globalAlpha = 0.26;
   ctx.filter = 'blur(10px)';
-  definePath();
+  defineTorsoPath();
   ctx.fillStyle = '#000';
   ctx.fill();
   ctx.restore();
 
-  // 2. Main Fabric
-  definePath();
+  // Main Fabric
+  defineTorsoPath();
   ctx.fillStyle = fabricGrad;
-  ctx.globalAlpha = 0.95;
+  ctx.globalAlpha = 0.96;
   ctx.fill();
 
-  // 3. Deterministic Fabric Grain & Seam Detail
+  // Deterministic Fabric Grain & Dynamic Drape Folds
   ctx.save();
-  definePath();
+  defineTorsoPath();
   ctx.clip();
   ctx.globalAlpha = 0.05;
   const minX = ls.x - arm;
   const spanW = sw + arm * 2;
-  for (let i = 0; i < 280; i++) {
+  for (let i = 0; i < 240; i++) {
     ctx.fillStyle = i % 2 === 0 ? '#fff' : '#000';
     ctx.fillRect(minX + seeded(i) * spanW, topY + seeded(i + 500) * bodyH, 1.3, 1.3);
   }
   ctx.restore();
 
-  // Collar contour
+  // Collar contour + trim
   ctx.beginPath();
   ctx.moveTo(cx - nw, topY);
   ctx.quadraticCurveTo(cx, topY + nd * 1.75, cx + nw, topY);
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
-  // Outer trim
-  definePath();
+  defineTorsoPath();
   ctx.strokeStyle = 'rgba(255,255,255,0.18)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
@@ -469,7 +599,7 @@ export function drawTopWear(
   ctx.restore();
 }
 
-// ── Bottom Wear ─────────────────────────────────────────────────────────────
+// ── Bottom Wear (Spring Hem Trailing + Fabric Folds) ───────────────────────
 export function drawBottomWear(
   ctx: CanvasRenderingContext2D,
   lhRaw: Point2D,
@@ -481,21 +611,22 @@ export function drawBottomWear(
   color: string,
   accent: string,
   style: string,
-  fit: FitAdjustments = { scale: 1, offsetY: 0 }
+  fit: FitAdjustments = { scale: 1, offsetY: 0 },
+  dynamics: TrackingDynamics = DEFAULT_DYNAMICS
 ) {
   const hipBaseX = (lhRaw.x + rhRaw.x) / 2;
   const hipBaseY = (lhRaw.y + rhRaw.y) / 2;
-  const scaleP = (p: Point2D): Point2D => ({
-    x: hipBaseX + (p.x - hipBaseX) * fit.scale,
-    y: hipBaseY + (p.y - hipBaseY) * fit.scale + fit.offsetY,
+  const scaleP = (p: Point2D, swayFactor: number): Point2D => ({
+    x: hipBaseX + (p.x - hipBaseX) * fit.scale + dynamics.sway.x * swayFactor,
+    y: hipBaseY + (p.y - hipBaseY) * fit.scale + fit.offsetY + dynamics.sway.y * swayFactor,
   });
 
-  const lh = scaleP(lhRaw);
-  const rh = scaleP(rhRaw);
-  const lk = scaleP(lkRaw);
-  const rk = scaleP(rkRaw);
-  const la = scaleP(laRaw);
-  const ra = scaleP(raRaw);
+  const lh = scaleP(lhRaw, 0.15);
+  const rh = scaleP(rhRaw, 0.15);
+  const lk = scaleP(lkRaw, 0.55);
+  const rk = scaleP(rkRaw, 0.55);
+  const la = scaleP(laRaw, 0.9);
+  const ra = scaleP(raRaw, 0.9);
 
   ctx.save();
   const hipMidX = (lh.x + rh.x) / 2;
@@ -531,9 +662,9 @@ export function drawBottomWear(
     ctx.save();
 
     ctx.save();
-    ctx.shadowBlur = 28;
+    ctx.shadowBlur = 26;
     ctx.shadowColor = 'rgba(0,0,0,0.68)';
-    ctx.globalAlpha = 0.38;
+    ctx.globalAlpha = 0.36;
     mainPath();
     ctx.fillStyle = '#000';
     ctx.fill();
@@ -545,7 +676,7 @@ export function drawBottomWear(
 
     ctx.save();
     ctx.clip();
-    ctx.globalAlpha = 0.32;
+    ctx.globalAlpha = 0.3;
     const foldCount = isLeg ? 5 : 8;
     for (let f = 0; f < foldCount; f++) {
       const sBase = f + legIdx * 31;
@@ -571,7 +702,12 @@ export function drawBottomWear(
         );
       } else {
         ctx.moveTo(fx, bounds.y);
-        ctx.quadraticCurveTo(fx + fw * (seeded(sBase + 23) - 0.5) * 2, fy + fh / 2, fx, bounds.y + bounds.h);
+        ctx.quadraticCurveTo(
+          fx + fw * (seeded(sBase + 23) - 0.5) * 2 + dynamics.sway.x * 0.4,
+          fy + fh / 2,
+          fx + dynamics.sway.x * 0.5,
+          bounds.y + bounds.h
+        );
       }
       ctx.lineWidth = fw * 2.6;
       ctx.lineCap = 'round';
@@ -579,9 +715,8 @@ export function drawBottomWear(
       ctx.stroke();
     }
 
-    // Deterministic fabric texture
     ctx.globalAlpha = 0.04;
-    const grainCount = Math.min(220, Math.floor(Math.max(1, bounds.w * bounds.h) * 0.015));
+    const grainCount = Math.min(200, Math.floor(Math.max(1, bounds.w * bounds.h) * 0.014));
     for (let i = 0; i < grainCount; i++) {
       ctx.fillStyle = i % 2 === 0 ? '#fff' : '#000';
       ctx.fillRect(
@@ -604,19 +739,35 @@ export function drawBottomWear(
     const hemY = (lk.y + rk.y) / 2 + hipW * 0.2;
     const flare = hipW * 0.7;
     const ctlY = hipMidY + (hemY - hipMidY) * 0.5;
+    const hemShift = dynamics.sway.x * 0.55;
 
     const skirtPath = () => {
       ctx.beginPath();
       ctx.moveTo(lh.x - hipW * 0.5, lh.y);
       ctx.lineTo(rh.x + hipW * 0.5, rh.y);
-      ctx.quadraticCurveTo(rh.x + hipW * 0.5 + flare * 0.4, ctlY, hipMidX + hipW * 0.5 + flare, hemY);
-      ctx.quadraticCurveTo(hipMidX, hemY + hipW * 0.3, hipMidX - hipW * 0.5 - flare, hemY);
-      ctx.quadraticCurveTo(lh.x - hipW * 0.5 - flare * 0.4, ctlY, lh.x - hipW * 0.5, lh.y);
+      ctx.quadraticCurveTo(
+        rh.x + hipW * 0.5 + flare * 0.4 + hemShift * 0.4,
+        ctlY,
+        hipMidX + hipW * 0.5 + flare + hemShift,
+        hemY
+      );
+      ctx.quadraticCurveTo(
+        hipMidX + hemShift,
+        hemY + hipW * 0.3,
+        hipMidX - hipW * 0.5 - flare + hemShift,
+        hemY
+      );
+      ctx.quadraticCurveTo(
+        lh.x - hipW * 0.5 - flare * 0.4 + hemShift * 0.4,
+        ctlY,
+        lh.x - hipW * 0.5,
+        lh.y
+      );
       ctx.closePath();
     };
 
     const bounds = {
-      x: hipMidX - hipW * 0.5 - flare,
+      x: hipMidX - hipW * 0.5 - flare + hemShift,
       y: hipMidY,
       w: hipW + flare * 2,
       h: Math.max(40, hemY - hipMidY + hipW * 0.3),
@@ -680,7 +831,6 @@ export function drawBottomWear(
       renderLeg(lh, lk, bL, false);
     }
 
-    // Fly stitch
     ctx.beginPath();
     ctx.moveTo(hipMidX - hipW * 0.08, hipMidY);
     ctx.quadraticCurveTo(hipMidX - hipW * 0.1, crotchY, hipMidX, crotchY + hipW * 0.05);
@@ -691,7 +841,7 @@ export function drawBottomWear(
     ctx.setLineDash([]);
   }
 
-  // Detailed 3D Waistband
+  // Waistband
   ctx.save();
   ctx.translate(hipMidX, hipMidY);
   ctx.rotate(hipTilt);
@@ -753,17 +903,43 @@ export function drawOutfit(
   bottomColor: string,
   bottomAccent: string,
   bottomStyle: string,
-  fit: FitAdjustments = { scale: 1, offsetY: 0 }
+  fit: FitAdjustments = { scale: 1, offsetY: 0 },
+  dynamics: TrackingDynamics = DEFAULT_DYNAMICS
 ) {
   if (lm[23] && lm[24] && lm[25] && lm[26] && lm[27] && lm[28]) {
-    drawBottomWear(ctx, lm[23], lm[24], lm[25], lm[26], lm[27], lm[28], bottomColor, bottomAccent, bottomStyle, fit);
+    drawBottomWear(
+      ctx,
+      lm[23],
+      lm[24],
+      lm[25],
+      lm[26],
+      lm[27],
+      lm[28],
+      bottomColor,
+      bottomAccent,
+      bottomStyle,
+      fit,
+      dynamics
+    );
   }
   if (lm[11] && lm[12] && lm[23] && lm[24]) {
-    drawTopWear(ctx, lm[11], lm[12], lm[23], lm[24], topColor, topAccent, fit);
+    drawTopWear(
+      ctx,
+      lm[11],
+      lm[12],
+      lm[23],
+      lm[24],
+      topColor,
+      topAccent,
+      fit,
+      lm[13],
+      lm[14],
+      dynamics
+    );
   }
 }
 
-// ── Skeleton HUD Overlay ───────────────────────────────────────────────────
+// ── Skeleton & Face Mesh HUD Overlays ──────────────────────────────────────
 export function drawPoseSkeleton(ctx: CanvasRenderingContext2D, lm: Point2D[], accent: string) {
   const edges: [number, number][] = [
     [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
@@ -801,7 +977,6 @@ export function drawFaceMeshHud(ctx: CanvasRenderingContext2D, lm: Point2D[], ac
   ctx.save();
   ctx.strokeStyle = accent + '55';
   ctx.lineWidth = 1;
-  // Subtle contour around eyes & bridge
   [33, 133, 168, 362, 263].forEach((idx, i, arr) => {
     if (i === 0 || !lm[idx] || !lm[arr[i - 1]]) return;
     ctx.beginPath();
