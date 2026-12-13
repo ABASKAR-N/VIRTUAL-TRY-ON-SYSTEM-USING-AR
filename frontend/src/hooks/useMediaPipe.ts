@@ -22,7 +22,7 @@ export function useMediaPipe() {
                 setProgress(10);
                 setLoadingStatus('Loading Vision Runtime...');
                 const vision = await FilesetResolver.forVisionTasks(
-                    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+                    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
                 );
 
                 setPhase('pose');
